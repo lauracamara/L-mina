@@ -106,17 +106,45 @@ A estrutura atual do repositório está organizada da seguinte forma:
 
 ## Status do desenvolvimento
 
-O MVP está em implementação. As cinco migrações iniciais definem a base de perfis, catálogo, prática, diagnósticos, trilhas, cronogramas e redações, com 22 tabelas. O frontend e as integrações dos módulos continuam em desenvolvimento. A implantação do banco em produção permanece pendente e nenhuma dessas migrações foi aplicada ao Supabase de produção.
+O MVP está em implementação. As cinco migrações iniciais definem a base de perfis, catálogo, prática, diagnósticos, trilhas, cronogramas e redações, com 22 tabelas. A implantação do banco em produção permanece suspensa.
 
-A proprietária informou sucesso nos dois jobs da execução **Testes de banco #6** e indicou `882210c` como último commit publicado. O SHA efetivo da execução deve ser conferido no checkout. As alterações posteriores de integridade do perfil e privacidade editorial, com seus novos casos SQL e HTTP, aguardam uma execução da revisão que as contém.
+A execução **Testes de banco #7**, no commit `f383e2e`, aprovou as cinco migrações iniciais em PostgreSQL 17.12 descartável. Essas cinco migrações também foram aplicadas e verificadas no Lumina Staging. Consulte a [matriz do PRD](docs/implementacao.md) para distinguir o que foi validado do que ainda depende de configuração ou aprovação.
 
 ## Como executar
 
-Para rodar o frontend localmente, use `npm ci` e `npm run dev`. Para validar o banco com Docker apenas no runner hospedado do GitHub, siga o procedimento abaixo.
+Para rodar o frontend localmente, use `npm ci` e `npm run dev`. A landing page está em `/`, a área do estudante em `/app` e a demonstração em `/demo`. A demonstração usa dados fictícios e salva registros no navegador. Inclui biblioteca, questões com feedback, simulado, cronograma, progresso, caderno de erros, diagnóstico ilustrativo, comparação de versões de redação e fluxo editorial de aulas e editais fictícios.
+
+O painel sugere retomar uma questão cuja última tentativa foi incorreta ou praticar uma questão nova. O caderno abre diretamente a questão e retira a pendência após um acerto. Constância e marcos refletem as atividades registradas. As sugestões e os marcos funcionam enquanto os critérios de domínio e avanço de nível do PRD permanecem em definição.
+
+Para verificar as regras locais de aprendizagem e o contrato da futura assistente, execute `node --test tests/*.test.mjs` com Node.js 22.18 ou posterior.
+
+### Conectar o frontend ao Staging
+
+Após aplicar e validar as migrações no **Lumina Staging**, configure `.env.staging.local` com as três variáveis abaixo e use `npm run dev -- --mode staging`. A aplicação aceita somente a URL do Staging e uma chave pública `publishable` (ou a chave legada `anon` desse mesmo projeto).
+
+```dotenv
+VITE_STAGING_READY=true
+VITE_STAGING_URL=https://fnoiajqlydqqdxjesnzq.supabase.co
+VITE_STAGING_PUBLISHABLE_KEY=
+```
+
+Reinicie o Vite. No painel Auth do Staging, configure os redirecionamentos de confirmação e recuperação para `/app` e `/nova-senha` nos endereços autorizados. Abra o link de confirmação ou recuperação no mesmo navegador que iniciou a solicitação, pois o fluxo PKCE depende dessa sessão.
+
+A área autenticada usa as tabelas e RPCs do Staging para perfil, prática, trilhas, cronograma e redações. O formulário de perfil e o seletor de modalidade salvam as preferências na conta. As duas migrações incrementais foram aplicadas no Staging após os testes SQL e HTTP. A primeira carga fictícia foi publicada pela conta administrativa de teste. A [matriz do PRD](docs/implementacao.md) descreve os testes conectados e as validações pendentes.
+
+A integração de IA fica desativada até a aprovação do provedor e do tratamento de dados. O endpoint valida sessão, autoria da versão e cota persistente. O laboratório distingue avaliações humanas, estimativas automatizadas registradas e sugestões do tutor. A [matriz do PRD](docs/implementacao.md) registra a configuração e os limites do piloto.
+
+### Validação do banco
+
+O Docker é usado apenas no runner hospedado do GitHub para este workflow.
 
 1. Após versionar a revisão a validar, abra **Actions → Testes de banco → Run workflow** e selecione a branch correspondente.
-2. Confirme o SHA exibido na execução. Em `database-tests`, verifique o PostgreSQL 17, as cinco migrações em ordem, a suíte SQL até `ROLLBACK` e os resultados dos cenários de concorrência.
-3. Em `api-security-tests`, verifique a inicialização de PostgreSQL, Auth, PostgREST e Kong, a aplicação das cinco migrações, a recarga do esquema, os marcadores das asserções HTTP e a limpeza. Consulte o [registro de segurança](SECURITY-REVIEW.md) para os marcos esperados e as limitações.
+2. Confirme o SHA exibido na execução. Em `database-tests`, verifique o PostgreSQL 17, a lista de migrações em ordem, as suítes SQL até `ROLLBACK` e os resultados dos cenários de concorrência.
+3. Em `api-security-tests`, verifique a inicialização de PostgreSQL, Auth, PostgREST e Kong, a aplicação das migrações, a recarga do esquema, os marcadores das asserções HTTP e a limpeza. Consulte o [registro de segurança](SECURITY-REVIEW.md) para os marcos esperados e as limitações.
+
+### Preparação para Vercel
+
+O build do Vite é gerado em `dist` por `npm run build`. O `vercel.json` encaminha as rotas do estudante, da demonstração e da autenticação para a aplicação. Configure apenas as variáveis públicas do Staging e inclua o domínio aprovado nos redirecionamentos Auth antes de publicar um ambiente conectado.
 
 ## Licença
 
