@@ -1,0 +1,316 @@
+"""Security integration tests against Auth and PostgREST on a disposable Supabase bridge."""
+
+from base64 import urlsafe_b64encode
+import hashlib
+import hmac
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+from time import time
+from urllib.parse import urlencode
+from uuid import UUID, uuid4
+
+from ci_support import checked_container, psql, require, runner_project
+
+
+def api_key(secret, role):
+    require(role in ("anon", "service_role"), "Unexpected test API role")
+
+    def encode(value):
+        return urlsafe_b64encode(value).rstrip(b"=")
+
+    now = int(time())
+    header = encode(b'{"alg":"HS256","typ":"JWT"}')
+    payload = encode(json.dumps({"iss": "supabase", "role": role, "iat": now,
+                                 "exp": now + 1200}).encode())
+    unsigned = header + b"." + payload
+    signature = encode(hmac.new(secret.encode(), unsigned, hashlib.sha256).digest())
+    return (unsigned + b"." + signature).decode()
+
+
+def config_file():
+    directory = Path(os.environ["CI_DIRECTORY"])
+    temporary_root = Path(os.environ["RUNNER_TEMP"]).resolve()
+    require(directory.is_dir() and directory.resolve().parent == temporary_root
+            and directory.name.startswith("lumina-api."), "Unsafe API workspace")
+    return directory / "supabase" / "config.jsonc"
+
+
+def prepare():
+    project = runner_project("api")
+    secret = secrets.token_hex(32)
+    config = {
+        "project_id": project,
+        "api": {"enabled": True, "port": 54321, "schemas": ["public"]},
+        "db": {"port": 54322, "major_version": 17, "password": secrets.token_hex(24),
+               "seed": {"enabled": False}},
+        "auth": {"enabled": True, "site_url": "http://127.0.0.1:54321",
+                 "jwt_secret": secret, "anon_key": api_key(secret, "anon"),
+                 "service_role_key": api_key(secret, "service_role"),
+                 "email": {"enable_confirmations": False}},
+        "analytics": {"enabled": False},
+    }
+    with config_file().open("x", encoding="utf-8") as stream:
+        json.dump(config, stream)
+
+
+class Api:
+    def __init__(self, host, auth):
+        self.host = host
+        self.keys = {"anon": auth["anon_key"], "service": auth["service_role_key"]}
+        self.session_tokens = {}
+
+    def call(self, method, path, actor="anon", payload=None, query=None,
+             statuses=(200,), errors=(), schema=None):
+        require(path.startswith(("/auth/v1/", "/rest/v1/")) and ".." not in path and "?" not in path,
+                "API path escaped the fixed local gateway")
+        request_headers = {"apikey": self.keys["service" if actor == "service" else "anon"],
+                           "Content-Type": "application/json", "Prefer": "return=representation"}
+        bearer = self.keys["service"] if actor == "service" else self.session_tokens.get(actor)
+        if bearer:
+            request_headers["Authorization"] = f"Bearer {bearer}"
+        if schema is not None:
+            require(schema == "private" and method == "GET", "Unexpected schema probe")
+            request_headers["Accept-Profile"] = schema
+        uri = path if query is None else f"{path}?{urlencode(query)}"
+        connection = HTTPConnection(self.host, 8000, timeout=8)
+        try:
+            connection.request(method, uri, body=None if payload is None else json.dumps(payload),
+                               headers=request_headers)
+            response = connection.getresponse()
+            raw = response.read(1024 * 1024)
+            status = response.status
+        finally:
+            connection.close()
+
+        try:
+            data = json.loads(raw) if raw else None
+        except json.JSONDecodeError:
+            raise RuntimeError(f"{actor} {method} {path}: non-JSON response (HTTP {status})") from None
+        code = data.get("code") if isinstance(data, dict) else None
+        # Failures expose paths and recognized statuses only, never response bodies.
+        safe_code = code if isinstance(code, str) and re.fullmatch(r"(?:PGRST\d{3}|[0-9A-Z]{5})", code) else "-"
+        require(status in statuses and (not errors or code in errors),
+                f"{actor} {method} {path}: unexpected HTTP {status} / {safe_code}")
+        return data
+
+    def rest(self, method, route, actor="anon", **options):
+        return self.call(method, f"/rest/v1/{route}", actor, **options)
+
+    def rpc(self, route, actor, values, **options):
+        return self.rest("POST", f"rpc/{route}", actor, payload=values, **options)
+
+    def user(self, actor):
+        return self.call("GET", "/auth/v1/user", actor)
+
+    def new_identity(self, actor):
+        credentials = {"email": f"lumina-ci-{actor}-{uuid4().hex}@example.com",
+                       "password": secrets.token_urlsafe(28)}
+        created = self.call("POST", "/auth/v1/admin/users", "service",
+                            payload={**credentials, "email_confirm": True}, statuses=(200, 201))
+        user_id = str(UUID(created["id"]))
+        session = self.call("POST", "/auth/v1/token", payload=credentials, query={"grant_type": "password"})
+        require(session["user"]["id"] == user_id and session["user"]["role"] == "authenticated",
+                "Auth session identity or role differs from the synthetic user")
+        self.session_tokens[actor] = session["access_token"]
+        verified = self.user(actor)
+        require(verified["id"] == user_id and verified["role"] == "authenticated",
+                "Auth did not recognize the issued session")
+        return user_id
+
+
+def matching_id(value):
+    return {"id": f"eq.{value}"}
+
+
+def identities_and_profiles(api, container):
+    api.call("GET", "/auth/v1/user", statuses=(401, 403))
+    a = api.new_identity("a")
+    b = api.new_identity("b")
+    admin = api.new_identity("admin")
+    require(len({a, b, admin}) == 3, "Fictitious identities must be distinct")
+    psql(container, f"INSERT INTO public.user_roles (user_id, role_name) VALUES ('{admin}', 'admin');")
+
+    for actor, user_id in (("a", a), ("b", b)):
+        api.rest("POST", "profiles", actor, payload={"id": user_id, "display_name": f"CI student {actor}"},
+                 statuses=(201,))
+        visible = api.rest("GET", "profiles", actor, query={"select": "id,display_name"})
+        require(visible == [{"id": user_id, "display_name": f"CI student {actor}"}], "Profile isolation failed")
+
+    api.rest("GET", "profiles", statuses=(401, 403), errors=("42501",))
+    api.rest("POST", "profiles", "a", payload={"id": admin, "display_name": "Fictional wrong owner"},
+             statuses=(403,), errors=("42501",))
+    api.rest("POST", "user_roles", "a", payload={"user_id": a, "role_name": "admin"},
+             statuses=(403,), errors=("42501",))
+    changed = api.rest("PATCH", "profiles", "a", query=matching_id(b), payload={"display_name": "Forbidden change"})
+    require(changed == [], "Cross-student update affected a profile")
+    require(api.rest("GET", "profiles", "b")[0]["display_name"] == "CI student b", "Profile was modified")
+    require(psql(container, f"SELECT count(*) FROM public.user_roles WHERE user_id='{a}'") == "0",
+            "Student obtained a privileged role")
+    print("OK: Auth sessions, anonymous denial, profile isolation and role escalation denial", flush=True)
+    return a
+
+
+def create(api, table, fields):
+    return api.rest("POST", table, "admin", payload=fields, statuses=(201,))[0]["id"]
+
+
+def publish(api, table, item):
+    for status in ("in_review", "published"):
+        data = api.rest("PATCH", table, "admin", payload={"status": status}, query=matching_id(item))
+        require(len(data) == 1 and data[0]["status"] == status, "Unexpected editorial transition")
+    require(data[0]["published_at"] and data[0]["reviewed_by"] == api.user("admin")["id"],
+            "Published item does not identify its authenticated reviewer")
+
+
+def catalog(api):
+    subject = create(api, "subjects", {"name": "Synthetic subject", "slug": "api-ci-subject"})
+    topic = create(api, "topics", {"subject_id": subject, "name": "Synthetic topic", "slug": "api-ci-topic"})
+    fields = {"topic_id": topic, "study_mode": "enem", "learning_level": "basic"}
+    content = create(api, "contents", {**fields, "content_kind": "lesson", "title": "Synthetic lesson",
+                                       "slug": "api-ci-lesson", "body": "Fictional content"})
+    api.rest("POST", "contents", "a",
+             payload={**fields, "content_kind": "lesson", "title": "Forbidden content",
+                      "slug": "api-ci-forbidden", "body": "Fictional content"},
+             statuses=(403,), errors=("42501",))
+    require(api.rest("GET", "contents", "a", query=matching_id(content)) == [], "Draft leaked")
+    api.rest("PATCH", "contents", "admin", query=matching_id(content), payload={"status": "published"},
+             statuses=(400,), errors=("23514",))
+    publish(api, "contents", content)
+    require(api.rest("GET", "contents", "a", query=matching_id(content))[0]["id"] == content,
+            "Published content unavailable")
+    api.rest("PATCH", "contents", "admin", query=matching_id(content), payload={"body": "Forbidden edit"},
+             statuses=(400,), errors=("23514",))
+
+    fixtures = []
+    for purpose in ("practice", "diagnostic"):
+        question = create(api, "questions", {**fields, "prompt": f"Synthetic {purpose}", "purpose": purpose})
+        first = create(api, "question_options", {"question_id": question, "position": 1, "body": "Option A"})
+        second = create(api, "question_options", {"question_id": question, "position": 2, "body": "Option B"})
+        api.rest("PATCH", "questions", "admin", query=matching_id(question), payload={"status": "in_review"})
+        api.rest("PATCH", "questions", "admin", query=matching_id(question), payload={"status": "published"},
+                 statuses=(400,), errors=("23514",))
+        api.rest("POST", "question_answer_keys", "admin",
+                 payload={"question_id": question, "correct_option_id": first, "explanation": "Synthetic key"},
+                 statuses=(201,))
+        publish(api, "questions", question)
+        api.rest("DELETE", "question_options", "admin", query=matching_id(first),
+                 statuses=(400,), errors=("23514",))
+        fixtures.append((question, first, second))
+    print("OK: administrative catalog, review and publication rules", flush=True)
+    return fixtures
+
+
+def assessments(api, container, student, fixtures):
+    practice, reserved = fixtures
+    qid, correct, wrong = reserved
+    for actor, statuses in (("a", (403, 404)), ("anon", (401, 403, 404))):
+        api.rpc("start_diagnostic", actor, {"p_student_id": student, "p_study_mode": "enem",
+                "p_question_ids": [qid]}, statuses=statuses, errors=("42501", "PGRST202"))
+    require(psql(container, "SELECT count(*) FROM public.diagnostics;") == "0", "Denied assignment persisted")
+    for actor in ("a", "b"):
+        require(api.rest("GET", "questions", actor, query=matching_id(qid)) == [], "Reserved question leaked")
+        require(api.rest("GET", "question_options", actor, query={"question_id": f"eq.{qid}"}) == [],
+                "Reserved alternatives leaked")
+        require(api.rest("GET", "question_answer_keys", actor) == [], "Answer keys leaked")
+    require(len(api.rest("GET", "question_answer_keys", "admin")) == 2, "Admin key access is broken")
+
+    practice_id, practice_correct, practice_wrong = practice
+    api.rest("POST", "question_attempts", "a", payload={"student_id": student, "question_id": practice_id,
+             "selected_option_id": practice_correct, "is_correct": True}, statuses=(403,), errors=("42501",))
+    for option, expected in ((practice_correct, True), (practice_wrong, False)):
+        graded = api.rpc("submit_question_answer", "a", {"p_question_id": practice_id,
+                         "p_selected_option_id": option})
+        require(len(graded) == 1 and graded[0]["is_correct"] is expected
+                and graded[0]["explanation"] == "Synthetic key", "Practice feedback is incorrect")
+    api.rpc("submit_question_answer", "a", {"p_question_id": qid, "p_selected_option_id": correct},
+            statuses=(400,), errors=("22023",))
+
+    diagnostic = str(UUID(api.rpc("start_diagnostic", "service", {
+        "p_student_id": student, "p_study_mode": "enem", "p_question_ids": [qid]})))
+    identity = {"p_diagnostic_id": diagnostic}
+    answer = {**identity, "p_question_id": qid, "p_selected_option_id": correct}
+    require(api.rest("GET", "diagnostics", "a", query=matching_id(diagnostic))[0]["student_id"] == student,
+            "Assigned diagnostic has the wrong owner")
+    require(api.rest("GET", "diagnostics", "b", query=matching_id(diagnostic)) == [], "Other student sees diagnosis")
+    require(api.rest("GET", "question_attempts", "b") == [], "Other student sees practice attempts")
+    require(api.rpc("get_diagnostic_questions", "b", identity) == [], "Other student sees assigned items")
+    api.rpc("submit_diagnostic_answer", "b", answer, statuses=(403,), errors=("42501",))
+    api.rpc("complete_diagnostic", "b", identity, statuses=(403,), errors=("42501",))
+    api.rpc("complete_diagnostic", "a", identity, statuses=(400,), errors=("23514",))
+    api.rest("PATCH", "diagnostics", "a", query=matching_id(diagnostic), payload={"status": "completed"},
+             statuses=(403,), errors=("42501",))
+    api.rest("GET", "diagnostics", "service", statuses=(403,), errors=("42501",))
+
+    before = api.rpc("get_diagnostic_questions", "a", identity)
+    allowed = {"question_position", "question_id", "prompt", "option_id",
+               "option_position", "option_body", "selected_option_id"}
+    require(len(before) == 2 and {row["option_id"] for row in before} == {correct, wrong}
+            and all(set(row) == allowed and row["question_id"] == qid and row["selected_option_id"] is None
+                    for row in before), "Diagnostic exposes unexpected or graded fields")
+    for context in ("anon", "a", "b", "admin", "service"):
+        for table in ("diagnostic_questions", "diagnostic_answers", "diagnostic_results"):
+            api.rest("GET", table, context, schema="private",
+                     statuses=(406,), errors=("PGRST106",))
+    require(api.rpc("submit_diagnostic_answer", "a", answer, statuses=(200, 204)) is None,
+            "Diagnostic submission returned unexpected data")
+    api.rpc("submit_diagnostic_answer", "a", {**answer, "p_selected_option_id": wrong},
+            statuses=(409,), errors=("23505",))
+    receipt = api.rpc("get_diagnostic_questions", "a", identity)
+    require(len(receipt) == 2 and all(set(row) == allowed and row["selected_option_id"] == correct
+                                     for row in receipt), "Receipt contains an unexpected field or response")
+    attempts = api.rest("GET", "question_attempts", "a")
+    require(len(attempts) == 2 and all(row["question_id"] == practice_id for row in attempts),
+            "Diagnostic submissions leaked into public practice history")
+    require(api.rpc("complete_diagnostic", "a", identity, statuses=(200, 204)) is None,
+            "Completion returned a private result")
+    require(api.rpc("get_diagnostic_questions", "a", identity) == [], "Closed questions still exposed")
+    api.rpc("submit_diagnostic_answer", "a", answer, statuses=(403,), errors=("42501",))
+    result = api.rest("GET", "diagnostics", "a", query=matching_id(diagnostic))
+    require(len(result) == 1 and set(result[0]) == {"id", "student_id", "study_mode", "status", "started_at", "completed_at"}
+            and result[0]["status"] == "completed" and result[0]["completed_at"], "Public diagnostic summary is incorrect")
+    proof = psql(container, f"""
+      SELECT json_build_array(d.status, r.question_count, r.correct_count, a.selected_option_id,
+        (SELECT count(*) FROM private.diagnostic_answers WHERE diagnostic_id = d.id))
+      FROM public.diagnostics d
+      JOIN private.diagnostic_results r ON r.diagnostic_id = d.id
+      JOIN private.diagnostic_answers a ON a.diagnostic_id = d.id
+      WHERE d.id = '{diagnostic}';
+    """)
+    require(json.loads(proof) == ["completed", 1, 1, correct, 1], "Unexpected persisted diagnostic result")
+    print("OK: role boundaries, RPC authorization, reserved keys, private data and persisted results", flush=True)
+
+
+def run():
+    project = runner_project("api")
+    cfg = json.loads(config_file().read_text(encoding="utf-8"))
+    require(cfg["project_id"] == project, "Unexpected API config project")
+    network = f"{project}-internal"
+    checked_container(project, "auth", network)
+    checked_container(project, "rest", network)
+    db, _ = checked_container(project, "db", network)
+    _, host = checked_container(project, "kong", network)
+    require(psql(db, "SELECT current_setting('server_version_num')::int / 10000") == "17", "Wrong PostgreSQL version")
+    api = Api(host, cfg["auth"])
+    student = identities_and_profiles(api, db)
+    assessments(api, db, student, catalog(api))
+
+
+if __name__ == "__main__":
+    try:
+        require(sys.argv[1:] in (["prepare"], ["run"]), "Invalid API test mode")
+        if sys.argv[1] == "prepare":
+            prepare()
+        else:
+            run()
+    except RuntimeError as error:
+        print(f"API regression failed: {error}", file=sys.stderr)
+        sys.exit(1)
+    except Exception as error:
+        # Never serialize exceptions, which can retain response bodies or credentials.
+        print(f"API regression failed: {type(error).__name__}", file=sys.stderr)
+        sys.exit(1)
