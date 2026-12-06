@@ -114,7 +114,9 @@ CREATE POLICY contents_admin_manage
 REVOKE ALL ON TABLE public.subjects, public.topics, public.contents
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.subjects, public.topics TO authenticated;
-GRANT SELECT, DELETE ON TABLE public.contents TO authenticated;
+GRANT SELECT (id, topic_id, study_mode, content_kind, learning_level, title, slug, body,
+  storage_path, status, created_at, published_at) ON TABLE public.contents TO authenticated;
+GRANT DELETE ON TABLE public.contents TO authenticated;
 GRANT INSERT (id, topic_id, study_mode, content_kind, learning_level, title, slug, body, storage_path, status)
   ON TABLE public.contents TO authenticated;
 GRANT UPDATE (topic_id, study_mode, content_kind, learning_level, title, slug, body, storage_path, status)

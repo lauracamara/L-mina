@@ -55,7 +55,9 @@ CREATE POLICY profiles_update_own
 -- No client-facing policies or privileges are granted on user_roles.
 REVOKE ALL ON TABLE public.user_roles FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.profiles FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.profiles TO authenticated;
+GRANT SELECT ON TABLE public.profiles TO authenticated;
+GRANT INSERT (id, display_name) ON TABLE public.profiles TO authenticated;
+GRANT UPDATE (display_name) ON TABLE public.profiles TO authenticated;
 
 -- SECURITY DEFINER is needed to read the private role table from RLS policies.
 -- The fixed empty search_path and qualified table names prevent object shadowing.

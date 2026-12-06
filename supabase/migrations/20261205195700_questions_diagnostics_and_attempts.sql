@@ -165,7 +165,10 @@ REVOKE ALL ON TABLE public.questions, public.question_options,
   private.diagnostic_questions, private.diagnostic_answers, private.diagnostic_results
   FROM PUBLIC, anon, authenticated, service_role;
 
-GRANT SELECT, DELETE ON TABLE public.questions TO authenticated;
+GRANT SELECT (id, topic_id, study_mode, learning_level, prompt, difficulty_label,
+  origin_type, source_name, source_year, purpose, status, created_at, published_at, sealed_at)
+  ON TABLE public.questions TO authenticated;
+GRANT DELETE ON TABLE public.questions TO authenticated;
 GRANT INSERT (id, topic_id, study_mode, learning_level, prompt,
   difficulty_label, origin_type, source_name, source_year, purpose, status)
   ON TABLE public.questions TO authenticated;
@@ -178,6 +181,35 @@ GRANT UPDATE (body, position) ON TABLE public.question_options TO authenticated;
 GRANT UPDATE (correct_option_id, explanation) ON TABLE public.question_answer_keys
   TO authenticated;
 GRANT SELECT ON TABLE public.diagnostics, public.question_attempts TO authenticated;
+
+-- Students and administrators share the authenticated database role. The audit
+-- projection uses the same administrator check as the catalog RLS policies.
+CREATE FUNCTION public.get_catalog_audit(p_kind text, p_item_id uuid)
+RETURNS TABLE (created_by uuid, reviewed_by uuid)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+BEGIN
+  IF NOT private.is_admin() THEN
+    RAISE EXCEPTION 'Consulta de auditoria exige acesso administrativo.' USING ERRCODE = '42501';
+  END IF;
+
+  CASE p_kind
+    WHEN 'content' THEN
+      RETURN QUERY SELECT c.created_by, c.reviewed_by FROM public.contents AS c WHERE c.id = p_item_id;
+    WHEN 'question' THEN
+      RETURN QUERY SELECT q.created_by, q.reviewed_by FROM public.questions AS q WHERE q.id = p_item_id;
+    ELSE
+      RAISE EXCEPTION 'Tipo de item de auditoria inválido.' USING ERRCODE = '22023';
+  END CASE;
+END;
+$function$;
+
+ALTER FUNCTION public.get_catalog_audit(text, uuid) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.get_catalog_audit(text, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_catalog_audit(text, uuid) TO authenticated;
 
 -- Approval is the authenticated administrator's transition from review to publication.
 CREATE FUNCTION private.guard_question_publication()
