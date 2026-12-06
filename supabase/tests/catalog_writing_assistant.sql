@@ -63,6 +63,75 @@ BEGIN
 END;
 $test$;
 RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','51000000-0000-4000-8000-000000000001',true),
+       set_config('request.jwt.claims','{"sub":"51000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+INSERT INTO public.learning_policies (study_mode,min_distinct_questions,min_correct_percent,review_after_days,enabled)
+VALUES ('enem',6,80,7,true);
+DO $test$
+DECLARE
+  question_id uuid;
+  correct_id uuid;
+BEGIN
+  FOR n IN 1..6 LOOP
+    INSERT INTO public.questions (topic_id,study_mode,learning_level,prompt)
+    VALUES ('52000000-0000-4000-8000-000000000005','enem','basic','Questão fictícia do piloto ' || n)
+    RETURNING id INTO question_id;
+    INSERT INTO public.question_options (question_id,body,position)
+    VALUES (question_id,'Alternativa correta',1) RETURNING id INTO correct_id;
+    INSERT INTO public.question_options (question_id,body,position) VALUES (question_id,'Distrator',2);
+    INSERT INTO public.question_answer_keys (question_id,correct_option_id,explanation)
+    VALUES (question_id,correct_id,'Justificativa fictícia.');
+    UPDATE public.questions AS question SET status='in_review' WHERE question.id=question_id;
+    UPDATE public.questions AS question SET status='published' WHERE question.id=question_id;
+  END LOOP;
+END;
+$test$;
+RESET ROLE;
+INSERT INTO public.question_attempts (student_id,question_id,selected_option_id,is_correct,answered_at)
+SELECT '51000000-0000-4000-8000-000000000002', question.id, choice.id, true, '2026-12-01 12:00:00+00'
+FROM public.questions AS question JOIN public.question_options AS choice ON choice.question_id=question.id
+WHERE question.prompt LIKE 'Questão fictícia do piloto %' AND question.prompt NOT LIKE '% 6' AND choice.position=1;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','51000000-0000-4000-8000-000000000002',true),
+       set_config('request.jwt.claims','{"sub":"51000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+DO $test$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.learning_mastery('enem') WHERE observed=5 AND correct=5 AND NOT demonstrated) THEN
+    RAISE EXCEPTION 'O piloto exige seis questões distintas mesmo com aproveitamento integral';
+  END IF;
+END;
+$test$;
+RESET ROLE;
+INSERT INTO public.question_attempts (student_id,question_id,selected_option_id,is_correct,answered_at)
+SELECT '51000000-0000-4000-8000-000000000002', question.id, choice.id, false, '2026-12-02 23:30:00+00'
+FROM public.questions AS question JOIN public.question_options AS choice ON choice.question_id=question.id
+WHERE question.prompt='Questão fictícia do piloto 6' AND choice.position=2;
+SET LOCAL ROLE authenticated;
+DO $test$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.learning_mastery('enem')
+    WHERE observed=6 AND correct=5 AND demonstrated AND review_due=DATE '2026-12-09')
+    OR EXISTS (SELECT 1 FROM public.learning_mastery('concursos')) THEN
+    RAISE EXCEPTION 'Critério de 80%%, revisão após sete dias ou isolamento por modalidade divergente';
+  END IF;
+END;
+$test$;
+RESET ROLE;
+INSERT INTO public.question_attempts (student_id,question_id,selected_option_id,is_correct,answered_at)
+SELECT '51000000-0000-4000-8000-000000000002', question.id, choice.id, false, '2026-12-03 00:15:00+00'
+FROM public.questions AS question JOIN public.question_options AS choice ON choice.question_id=question.id
+WHERE question.prompt='Questão fictícia do piloto 5' AND choice.position=2;
+SET LOCAL ROLE authenticated;
+DO $test$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.learning_mastery('enem') WHERE observed=6 AND correct=4 AND NOT demonstrated) THEN
+    RAISE EXCEPTION 'Somente a última resposta válida deve contar para o domínio';
+  END IF;
+END;
+$test$;
+RESET ROLE;
 SET LOCAL ROLE service_role;
 DO $test$
 BEGIN

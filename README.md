@@ -132,7 +132,7 @@ Reinicie o Vite. No painel Auth do Staging, configure os redirecionamentos de co
 
 A área autenticada usa as tabelas e RPCs do Staging para perfil, prática, trilhas, cronograma e redações. O formulário de perfil e o seletor de modalidade salvam as preferências na conta. As duas migrações incrementais foram aplicadas no Staging após os testes SQL e HTTP. A primeira carga fictícia foi publicada pela conta administrativa de teste. A [matriz do PRD](docs/implementacao.md) descreve os testes conectados e as validações pendentes.
 
-A integração de IA fica desativada até a aprovação do provedor e do tratamento de dados. O endpoint valida sessão, autoria da versão e cota persistente. O laboratório distingue avaliações humanas, estimativas automatizadas registradas e sugestões do tutor. A [matriz do PRD](docs/implementacao.md) registra a configuração e os limites do piloto.
+O piloto de IA tem GroqCloud aprovado como provedor. A ativação depende de autorização e da configuração secreta de Preview. O endpoint valida sessão, conta na lista do piloto, autoria da versão e cota persistente. O laboratório distingue avaliações humanas, estimativas automatizadas registradas e sugestões do tutor. Consulte o [roteiro do piloto](docs/piloto-ia.md).
 
 ### Validação do banco
 
@@ -144,7 +144,11 @@ O Docker é usado apenas no runner hospedado do GitHub para este workflow.
 
 ### Preparação para Vercel
 
-O build do Vite é gerado em `dist` por `npm run build`. O `vercel.json` encaminha as rotas do estudante, da demonstração e da autenticação para a aplicação. Configure apenas as variáveis públicas do Staging e inclua o domínio aprovado nos redirecionamentos Auth antes de publicar um ambiente conectado.
+Use o preset Vite no ambiente **Preview** da Vercel. O comando `npm run build` gera `dist`. O `vercel.json` encaminha as rotas do estudante, da demonstração e da autenticação para a aplicação. A função `/api/study-assistant` tem rota própria e permanece desativada até o piloto autorizado.
+
+Em Preview, configure `VITE_STAGING_URL=https://fnoiajqlydqqdxjesnzq.supabase.co`, `VITE_STAGING_PUBLISHABLE_KEY` com a chave pública desse projeto e `VITE_STAGING_READY=true`. Cadastre as URLs completas `/app` e `/nova-senha` do domínio de Preview aprovado na lista de redirecionamento do Auth do Staging, mediante autorização. Para testar a entrega de e-mail, use uma caixa de teste com recebimento e abra o link no mesmo navegador que iniciou a solicitação. Preserve contas e senhas de teste fora da configuração publicada.
+
+Com a integração GitHub autorizada, publique a partir de uma branch de Preview, mantendo `main` fora desse envio. Confira no painel o ambiente **Preview** e o SHA aprovado. Valide `/demo`, a abertura direta de `/app/diagnostico`, login e isolamento com as contas fictícias. Mantenha `LUMINA_AI_ENABLED=false` e `VITE_STAGING_AI_READY=false` no primeiro deploy. O piloto de uma chamada tem uma sequência própria. [Deploys a partir do GitHub](https://vercel.com/docs/git/vercel-for-github) · [Roteiro do piloto](docs/piloto-ia.md)
 
 ## Licença
 

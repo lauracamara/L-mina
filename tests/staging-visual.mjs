@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+import { rehearseDiagnostic } from './staging-diagnostic.mjs'
 
 const origin = 'http://127.0.0.1:4179'
 const roles = {
@@ -97,13 +98,13 @@ async function inspect(page, label, images) {
   const routes = label === 'admin' ? [...pages, 'administracao'] : pages
   for (const route of routes) {
     phase = `interface ${label}/${route}`
-    await page.navigate('/app/' + route, 'main h1')
+    await page.navigate((label === 'demo' ? '/demo/' : '/app/') + route, 'main h1')
     for (const theme of ['light', 'dark']) {
       if (await page.evaluate(() => document.querySelector('.ln-shell').dataset.theme) !== theme) {
         await page.click('.ln-topbar button[aria-pressed]')
       }
       await until(() => page.evaluate(theme => document.querySelector('.ln-shell')?.dataset.theme === theme, theme), 'Tema não foi alternado')
-      for (const width of [1440, 768, 320]) {
+      for (const width of label === 'demo' ? [320] : [1440, 768, 320]) {
         await page.viewport(width)
         const layout = await page.evaluate(() => ({
           width: document.documentElement.clientWidth,
@@ -155,23 +156,30 @@ async function writing(page) {
 
 async function main() {
   let stdin = ''
-  process.stdin.setEncoding('utf8')
-  for await (const chunk of process.stdin) {
-    stdin += chunk
-    if (stdin.length > 4096) throw new Error('Entrada inválida')
+  const local = process.argv[2] === '--local-320'
+  if (!local) {
+    process.stdin.setEncoding('utf8')
+    for await (const chunk of process.stdin) {
+      stdin += chunk
+      if (stdin.length > 4096) throw new Error('Entrada inválida')
+    }
   }
-  const input = JSON.parse(stdin.replace(/^\uFEFF/, ''))
+  const input = local ? {} : JSON.parse(stdin.replace(/^\uFEFF/, ''))
   stdin = ''
-  if (input.confirm !== 'VALIDAR VISUAL fnoiajqlydqqdxjesnzq' || !input.student || !input.admin) throw new Error('Confirmação ou contas ausentes')
+  const diagnosis = input.confirm === 'DIAGNOSTICO fnoiajqlydqqdxjesnzq'
+  if (!local && ((!diagnosis && input.confirm !== 'VALIDAR VISUAL fnoiajqlydqqdxjesnzq') || !input.student || !input.admin)) {
+    throw new Error('Confirmação ou contas ausentes')
+  }
   const parent = await realpath(tmpdir())
   const profile = await mkdtemp(join(parent, 'lumina-visual-'))
   const evidenceRoot = join(process.env.LOCALAPPDATA, 'Lumina', 'Staging', 'recuperacao-20261206T181652381Z')
   const images = join(evidenceRoot, 'visual-' + new Date().toISOString().replace(/[:.]/g, '-'))
   const browserPath = join(process.env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+  phase = 'inicialização do Edge'
   const edge = spawn(browserPath, [
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE fnoiajqlydqqdxjesnzq.supabase.co',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' + (local ? '' : ', EXCLUDE fnoiajqlydqqdxjesnzq.supabase.co'),
     'about:blank',
   ], { windowsHide: true, stdio: 'ignore' })
   edge.on('error', () => { /* covered by bounded startup */ })
@@ -181,6 +189,28 @@ async function main() {
     await until(async () => Boolean(devTools = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/)), 'Edge não iniciou')
     if (!/^\d+$/.test(devTools[0]) || !devTools[1]?.startsWith('/devtools/browser/')) throw new Error('Endpoint local inválido')
     browser = await cdp(`ws://127.0.0.1:${devTools[0]}${devTools[1]}`)
+    if (local || diagnosis) {
+      const page = await tab(browser)
+      try {
+        if (local) {
+          console.log(`OK: ${await inspect(page, 'demo')} verificações a 320 px nos dois temas.`)
+          await page.navigate('/demo/diagnostico', 'main .ln-question input[name=answer]')
+          await solveDiagnostic(page, null, async () => {}, 'demo')
+          await openNextStep(page, 'Abrir trilhas', '/demo/trilhas')
+          await solveDiagnostic(page, null, async () => {}, 'demo')
+          await openNextStep(page, 'Abrir cronograma', '/demo/cronograma')
+          console.log('OK: conclusão e próximos passos do diagnóstico demonstrativo.')
+        } else {
+          await login(page, 'student', input.student)
+          await page.navigate('/app/diagnostico', 'main h1')
+          if (!(await page.evaluate(() => document.querySelector('select[aria-label="Modalidade de estudo"]')?.value === 'enem'))) {
+            throw new Error('Modalidade ENEM indisponível')
+          }
+          await rehearseDiagnostic(input, { solve: (prompt, receipt) => solveDiagnostic(page, prompt, receipt, 'app') }, value => { phase = value })
+        }
+      } finally { await page.close() }
+      return
+    }
     await mkdir(images)
     phase = 'rota de recuperação sem sessão'
     const anonymous = await tab(browser)
@@ -214,6 +244,44 @@ async function main() {
       await rm(resolved, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
     }
   }
+}
+
+async function solveDiagnostic(page, prompt, receipt, area) {
+  const route = `/${area}/diagnostico`
+  await page.navigate(route, 'main .ln-question input[name=answer]')
+  if (prompt && !(await page.evaluate(expected => document.querySelector('main .ln-question h2')?.textContent === expected, prompt))) {
+    throw new Error('Questão esperada não apareceu')
+  }
+  await page.click('main .ln-question input[name=answer]')
+  await until(() => page.evaluate(() => document.querySelector('main .ln-question form button')?.disabled === false), 'Alternativa não registrada na interface')
+  await page.click('main .ln-question form button')
+  await until(() => page.evaluate(() => document.querySelector('main .ln-question h2')?.textContent === 'Respostas registradas'), 'Registro não confirmado')
+  await receipt()
+  await page.click('main .ln-question button')
+  const checkStatus = () => page.evaluate((currentArea, questionPrompt) => {
+    const status = document.querySelector('main [role=status]')?.textContent ?? ''
+    const steps = [...document.querySelectorAll('main .ln-actions button')].map(button => button.textContent)
+    const text = document.querySelector('main').textContent
+    return status.includes(currentArea === 'demo' ? 'Demonstração concluída' : 'Diagnóstico concluído') &&
+      steps.includes('Abrir trilhas') && steps.includes('Abrir cronograma') &&
+      !document.querySelector('main .ln-question') && !/gabarito|pontuação/.test(text) &&
+      (!questionPrompt || !text.includes(questionPrompt))
+  }, area, prompt)
+  await until(checkStatus, 'Status ou próximos passos indisponíveis')
+  if (area === 'app') {
+    await page.navigate(route, 'main .ln-success')
+    await until(checkStatus, 'Status persistido indisponível')
+    await openNextStep(page, 'Abrir trilhas', '/app/trilhas')
+    await page.navigate(route, 'main .ln-success')
+    await openNextStep(page, 'Abrir cronograma', '/app/cronograma')
+  }
+}
+
+async function openNextStep(page, label, destination) {
+  await page.evaluate(text => [...document.querySelectorAll('main .ln-actions button')]
+    .find(button => button.textContent === text).click(), label)
+  await until(() => page.evaluate(path => location.pathname === path && Boolean(document.querySelector('main h1')), destination),
+    'O próximo passo não abriu o módulo esperado')
 }
 
 main().catch(error => {

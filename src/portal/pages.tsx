@@ -438,7 +438,19 @@ function Simulation({ demo, routine, user }: Scope) {
   </>
 }
 
-function Diagnosis({ demo, user, routine }: Scope) {
+function DiagnosticNextSteps({ message, open }: { message: string; open: Props['open'] }) {
+  return <section className="ln-card ln-section">
+    <Notice kind="success">{message}</Notice>
+    <h2>Próximos passos</h2>
+    <p>Abra sua trilha para escolher um assunto e reserve um horário no cronograma para estudar.</p>
+    <div className="ln-actions">
+      <button className="ln-button ln-secondary" onClick={() => open('trilhas')}>Abrir trilhas</button>
+      <button className="ln-button ln-secondary" onClick={() => open('cronograma')}>Abrir cronograma</button>
+    </div>
+  </section>
+}
+
+function Diagnosis({ demo, user, routine, open }: Scope) {
   const load = useCallback(() => demo ? Promise.resolve({ id: 'demo-diagnostico', completedAt: null, questions: [{ id: 'demo-reservada', position: 1,
     prompt: 'Em um plano semanal, qual informação ajuda a decidir quais assuntos merecem revisão?', chosen: null,
     options: [{ id: 'option-a', body: 'As dificuldades encontradas nos exercícios.', position: 1 },
@@ -450,9 +462,10 @@ function Diagnosis({ demo, user, routine }: Scope) {
   const action = useAction(result.refresh)
   return <><Heading title="Diagnóstico inicial">Responda a avaliação atribuída para registrar seu ponto de partida.</Heading>
     {action.error && <Notice kind="error">Não foi possível registrar esta etapa. Atualize e tente novamente.</Notice>}
-    {done ? <Notice kind="success">{demo ? 'Demonstração concluída.' : 'Diagnóstico concluído. As respostas foram registradas.'}</Notice> :
+    {done ? <DiagnosticNextSteps open={open} message={demo ? 'Demonstração concluída.' : 'Diagnóstico concluído. As respostas foram registradas.'} /> :
       <Status resource={result.resource} retry={result.refresh}>{active => {
-        if (active?.completedAt) return <Notice kind="success">Diagnóstico concluído em {formatDate(active.completedAt)}. As respostas foram registradas.</Notice>
+        if (active?.completedAt) return <DiagnosticNextSteps open={open}
+          message={`Diagnóstico concluído em ${formatDate(active.completedAt)}. As respostas foram registradas.`} />
         if (!active || !active.questions.length) return <Empty title="Nenhum diagnóstico disponível">Uma avaliação aparecerá aqui quando for atribuída à sua conta.</Empty>
         const current = active.questions.find(item => !(item.chosen || demoResponse))
         return <article className="ln-card ln-question">{current ?
