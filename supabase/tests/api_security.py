@@ -24,6 +24,8 @@ MIGRATIONS = (
     "20261205195700_questions_diagnostics_and_attempts.sql",
     "20261205195800_learning_paths_and_study_plans.sql",
     "20261205195900_essays_and_reviews.sql",
+    "20261206195500_practice_sets.sql",
+    "20261206200000_catalog_writing_assistant.sql",
 )
 
 
@@ -392,6 +394,63 @@ def assessments(api, container, student, fixtures):
     print("OK: role boundaries, RPC authorization, reserved keys, private data and persisted results", flush=True)
 
 
+def practice_sets(api, fixtures):
+    practice, reserved = fixtures
+    practice_id, correct, _ = practice
+    reserved_id, reserved_correct, _ = reserved
+    first = {"question_id": practice_id, "option_id": correct}
+    run_id = str(uuid4())
+    payload = {"p_id": run_id, "p_study_mode": "enem", "p_answers": [first]}
+    expected = [{"question_count": 1, "correct_count": 1}]
+    require(api.rpc("complete_practice_set", "a", payload) == expected, "Practice set scoring failed")
+    require(api.rpc("complete_practice_set", "a", payload) == expected, "Practice set retry failed")
+    api.rpc("complete_practice_set", "a", {**payload, "p_id": str(uuid4()), "p_answers": [
+        first, {"question_id": reserved_id, "option_id": reserved_correct},
+    ]}, statuses=(400,), errors=("22023",))
+    query = {"select": "id,question_count,correct_count", "id": f"eq.{run_id}"}
+    require(api.rest("GET", "practice_sets", "a", query=query) == [{"id": run_id, **expected[0]}],
+            "Unexpected practice set history")
+    require(api.rest("GET", "practice_sets", "b", query=query) == [], "Practice set leaked to another account")
+    api.rest("GET", "practice_sets", "a", query={"select": "submitted_answers"}, statuses=(403,), errors=("42501",))
+    print("OK: practice set submission, retry, reserved-question boundary and private history", flush=True)
+
+
+def integrated_resources(api, student, fixtures):
+    practice, _ = fixtures
+    result = api.rest("GET", "questions", "admin", query=matching_id(practice[0], "topic_id"))
+    topic = result[0]["topic_id"]
+    notice = create(api, "exam_notices", {"title": "Synthetic notice", "institution": "Synthetic institution",
+                    "board": "Synthetic board", "position": "Synthetic role", "summary": "Fictional notice"})
+    api.rest("POST", "exam_notice_topics", "admin", payload={"notice_id": notice, "topic_id": topic}, statuses=(201,))
+    require(api.rest("GET", "exam_notices", "a", query=matching_id(notice, "id")) == [], "Draft notice leaked")
+    api.rest("PATCH", "exam_notices", "admin", query=matching_id(notice, "id"), payload={"status": "published"},
+             statuses=(400,), errors=("23514",))
+    for status in ("in_review", "published"):
+        require(api.rest("PATCH", "exam_notices", "admin", query=matching_id(notice, "status"),
+                         payload={"status": status}) == [{"status": status}], "Notice transition failed")
+    require(api.rest("GET", "exam_notice_topics", "a", query={"notice_id": f"eq.{notice}", "select": "topic_id"})
+            == [{"topic_id": topic}], "Published notice association missing")
+    theme = create(api, "essay_themes", {"study_mode": "enem", "title": "Synthetic theme", "guidance": "Fictional guidance"})
+    require(api.rest("GET", "essay_themes", "a", query=matching_id(theme, "id")) == [], "Draft theme leaked")
+    for status in ("in_review", "published"):
+        require(api.rest("PATCH", "essay_themes", "admin", query=matching_id(theme, "status"),
+                         payload={"status": status}) == [{"status": status}], "Theme transition failed")
+    require(api.rest("GET", "essay_themes", "a", query=matching_id(theme, "id")) == [{"id": theme}],
+            "Published essay theme missing")
+    essay = api.rest("POST", "essays", "a", query={"select": "id"}, payload={"student_id": student, "title": "Synthetic essay"},
+                     statuses=(201,))[0]["id"]
+    version = api.rest("POST", "essay_versions", "a", query={"select": "id"},
+                       payload={"essay_id": essay, "version_number": 1, "body": "Fictional version"}, statuses=(201,))[0]["id"]
+    api.rest("POST", "essay_submissions", "a", payload={"version_id": version}, statuses=(201,))
+    require(api.rest("GET", "essay_submissions", "b", query={"select": "version_id"}) == [], "Essay submission leaked")
+    api.rpc("assign_initial_diagnostic", "a", {"p_student": student, "p_mode": "enem", "p_questions": []},
+            statuses=(403,), errors=("42501",))
+    quota = {"p_student": student, "p_account_limit": 1, "p_global_limit": 2}
+    require(api.rpc("reserve_assistant_request", "service", quota) is True, "First quota reservation failed")
+    require(api.rpc("reserve_assistant_request", "service", quota) is False, "Quota limit exceeded")
+    print("OK: notice and theme publishing, essay isolation, diagnosis assignment and assistant quota", flush=True)
+
+
 def run():
     project = runner_project("api")
     cfg = json.loads(config_file().read_text(encoding="utf-8"))
@@ -400,7 +459,10 @@ def run():
     require(psql(db, "SELECT current_setting('server_version_num')::int / 10000") == "17", "Wrong PostgreSQL version")
     api = Api(cfg["auth"])
     student = identities_and_profiles(api, db)
-    assessments(api, db, student, catalog(api))
+    fixtures = catalog(api)
+    assessments(api, db, student, fixtures)
+    practice_sets(api, fixtures)
+    integrated_resources(api, student, fixtures)
 
 
 if __name__ == "__main__":

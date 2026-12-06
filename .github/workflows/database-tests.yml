@@ -112,6 +112,8 @@ jobs:
             20261205195700_questions_diagnostics_and_attempts.sql
             20261205195800_learning_paths_and_study_plans.sql
             20261205195900_essays_and_reviews.sql
+            20261206195500_practice_sets.sql
+            20261206200000_catalog_writing_assistant.sql
           )
           shopt -s nullglob
           migrations=("$GITHUB_WORKSPACE"/supabase/migrations/*.sql)
@@ -125,10 +127,12 @@ jobs:
             db_psql --single-transaction --file=- < "$migration"
           done
 
-          suite="$GITHUB_WORKSPACE/supabase/tests/diagnostic_security.sql"
-          test -f "$suite"
-          test ! -L "$suite"
-          db_psql --file=- < "$suite"
+          for name in diagnostic_security.sql practice_sets.sql catalog_writing_assistant.sql; do
+            suite="$GITHUB_WORKSPACE/supabase/tests/$name"
+            test -f "$suite"
+            test ! -L "$suite"
+            db_psql --file=- < "$suite"
+          done
 
       - name: Validar concorrência no PostgreSQL isolado
         timeout-minutes: 4
