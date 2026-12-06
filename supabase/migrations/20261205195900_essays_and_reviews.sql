@@ -1,4 +1,4 @@
--- Student essays, immutable versions, and competency-based review feedback.
+-- Student essays, append-only versions, and competency-based review feedback.
 CREATE TABLE public.essays (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   student_id uuid NOT NULL REFERENCES public.profiles (id) ON DELETE CASCADE,
@@ -130,7 +130,7 @@ CREATE POLICY essay_competency_feedback_admin_manage
 
 REVOKE ALL ON TABLE public.essays, public.essay_versions,
   public.essay_reviews, public.essay_competency_feedback
-  FROM PUBLIC, anon, authenticated;
+  FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.essays TO authenticated;
 GRANT SELECT, INSERT ON TABLE public.essay_versions TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE
@@ -138,7 +138,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
   TO authenticated;
 
 COMMENT ON TABLE public.essay_versions IS
-  'Student edits are appended as new versions; previous versions are not updated or deleted through the client API.';
+  'The client appends versions without directly editing or deleting them. Deleting the parent essay cascades to its versions, reviews and feedback.';
 COMMENT ON TABLE public.essay_competency_feedback IS
   'Stores written feedback for ENEM competencies 1-5; numeric scoring remains undefined until the rubric is approved.';
 COMMENT ON COLUMN public.essay_reviews.review_type IS

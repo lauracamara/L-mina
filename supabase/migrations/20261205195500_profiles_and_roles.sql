@@ -1,6 +1,6 @@
 -- Core user profiles and server-controlled administrative roles.
 CREATE SCHEMA IF NOT EXISTS private;
-REVOKE ALL ON SCHEMA private FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SCHEMA private FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE TYPE public.study_mode AS ENUM ('enem', 'concursos');
 CREATE TYPE public.learning_level AS ENUM ('basic', 'intermediate', 'advanced', 'exam');
@@ -28,8 +28,6 @@ CREATE TABLE public.user_roles (
   PRIMARY KEY (user_id, role_name)
 );
 
-CREATE INDEX user_roles_role_name_idx ON public.user_roles (role_name, user_id);
-
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
@@ -55,8 +53,8 @@ CREATE POLICY profiles_update_own
   WITH CHECK (id = (SELECT auth.uid()));
 
 -- No client-facing policies or privileges are granted on user_roles.
-REVOKE ALL ON TABLE public.user_roles FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON TABLE public.profiles FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.user_roles FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.profiles FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.profiles TO authenticated;
 
 -- SECURITY DEFINER is needed to read the private role table from RLS policies.
@@ -77,11 +75,11 @@ AS $function$
 $function$;
 
 ALTER FUNCTION private.is_admin() OWNER TO postgres;
-REVOKE ALL ON FUNCTION private.is_admin() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION private.is_admin() FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA private TO authenticated;
 GRANT EXECUTE ON FUNCTION private.is_admin() TO authenticated;
 
 COMMENT ON TABLE public.user_roles IS
-  'Administrative roles are assigned only through a trusted server-side or database-owner process; students cannot modify this table.';
+  'Administrative roles are assigned by the database owner or by a separately authorized mechanism.';
 COMMENT ON FUNCTION private.is_admin() IS
   'Checks only the caller''s server-controlled administrative role for use by RLS policies.';

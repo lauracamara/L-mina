@@ -43,13 +43,14 @@ CREATE TABLE public.contents (
   created_at timestamptz NOT NULL DEFAULT now(),
   published_at timestamptz,
   CONSTRAINT contents_topic_mode_slug_key UNIQUE (topic_id, study_mode, slug),
+  CONSTRAINT contents_id_topic_mode_key UNIQUE (id, topic_id, study_mode),
   CONSTRAINT contents_body_or_storage_check
     CHECK (
       (body IS NOT NULL AND btrim(body) <> '')
       OR (storage_path IS NOT NULL AND btrim(storage_path) <> '')
     ),
   CONSTRAINT contents_published_at_check
-    CHECK (status <> 'published' OR published_at IS NOT NULL)
+    CHECK ((status = 'published') = (published_at IS NOT NULL))
 );
 
 CREATE INDEX topics_parent_topic_id_idx ON public.topics (parent_topic_id);
@@ -111,10 +112,63 @@ CREATE POLICY contents_admin_manage
   WITH CHECK ((SELECT private.is_admin()));
 
 REVOKE ALL ON TABLE public.subjects, public.topics, public.contents
-  FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE
-  ON TABLE public.subjects, public.topics, public.contents
-  TO authenticated;
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.subjects, public.topics TO authenticated;
+GRANT SELECT, DELETE ON TABLE public.contents TO authenticated;
+GRANT INSERT (id, topic_id, study_mode, content_kind, learning_level, title, slug, body, storage_path, status)
+  ON TABLE public.contents TO authenticated;
+GRANT UPDATE (topic_id, study_mode, content_kind, learning_level, title, slug, body, storage_path, status)
+  ON TABLE public.contents TO authenticated;
+
+-- The administrator approves the reviewed representation in a separate state transition.
+CREATE FUNCTION private.guard_content_publication()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $function$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status = 'published' THEN
+      RAISE EXCEPTION 'O conteúdo deve passar por revisão antes da publicação.' USING ERRCODE = '23514';
+    END IF;
+    NEW.created_by := (SELECT auth.uid());
+    NEW.reviewed_by := NULL;
+    NEW.published_at := NULL;
+    RETURN NEW;
+  END IF;
+
+  IF (OLD.status = 'published' OR NEW.status = 'published') AND
+    ROW(NEW.topic_id, NEW.study_mode, NEW.content_kind, NEW.learning_level,
+        NEW.title, NEW.slug, NEW.body, NEW.storage_path)
+    IS DISTINCT FROM
+    ROW(OLD.topic_id, OLD.study_mode, OLD.content_kind, OLD.learning_level,
+        OLD.title, OLD.slug, OLD.body, OLD.storage_path)
+  THEN
+    RAISE EXCEPTION 'Revise o conteúdo fora do estado publicado.' USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.status = 'published' AND OLD.status <> 'published' THEN
+    IF OLD.status <> 'in_review' OR NOT private.is_admin() THEN
+      RAISE EXCEPTION 'A publicação exige aprovação administrativa após revisão.' USING ERRCODE = '23514';
+    END IF;
+    NEW.reviewed_by := (SELECT auth.uid());
+    NEW.published_at := statement_timestamp();
+  ELSIF NEW.status <> 'published' THEN
+    NEW.reviewed_by := NULL;
+    NEW.published_at := NULL;
+  END IF;
+
+  RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER guard_content_publication
+  BEFORE INSERT OR UPDATE ON public.contents
+  FOR EACH ROW EXECUTE FUNCTION private.guard_content_publication();
+
+REVOKE ALL ON FUNCTION private.guard_content_publication()
+  FROM PUBLIC, anon, authenticated, service_role;
 
 COMMENT ON TABLE public.contents IS
   'Only published content is readable by students; draft and in-review records are restricted to administrators.';
