@@ -205,7 +205,9 @@ jobs:
           unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
           [[ "$CI_DIRECTORY" == "$RUNNER_TEMP"/lumina-api.* ]]
           test "$CI_PROJECT" = "lumina-api-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf '%s\n' '{"event":"api_setup","phase":"configuration","status":"running"}'
           python3 -B supabase/tests/api_security.py prepare
+          printf '%s\n' '{"event":"api_setup","phase":"migration_files","status":"running"}'
 
           expected_migrations=(
             20261205195500_profiles_and_roles.sql
@@ -225,6 +227,7 @@ jobs:
             cp "$migration" "$CI_DIRECTORY/supabase/migrations/"
           done
 
+          printf '%s\n' '{"event":"api_setup","phase":"docker_network","status":"running"}'
           network="$CI_PROJECT-internal"
           for service in db auth rest kong; do
             if docker container inspect "supabase_${service}_$CI_PROJECT" >/dev/null 2>&1; then
@@ -241,16 +244,8 @@ jobs:
           network_id=$(cat "$CI_DIRECTORY/network-id")
           [[ "$network_id" =~ ^[a-f0-9]{64}$ ]]
           touch "$CI_DIRECTORY/start-attempted"
-          cd "$CI_DIRECTORY"
-          # Keep Auth, PostgREST and Kong. The CLI log can contain ephemeral keys.
-          if ! env -i PATH="$PATH" HOME="$HOME" CI=true SUPABASE_TELEMETRY_DISABLED=1 \
-            SUPABASE_HOME="$CI_DIRECTORY/cli-home" DOCKER_HOST="$DOCKER_HOST" DOCKER_CONFIG="$DOCKER_CONFIG" \
-            "$CI_DIRECTORY/bin/supabase" --workdir "$CI_DIRECTORY" --network-id "$network_id" start \
-            --exclude realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor \
-            > "$CI_DIRECTORY/start.log" 2>&1; then
-            echo 'Falha ao iniciar a API descartável. O log com credenciais temporárias foi omitido.' >&2
-            exit 1
-          fi
+          python3 -B "$GITHUB_WORKSPACE/supabase/tests/api_startup.py" "$network_id"
+          printf '%s\n' '{"event":"api_tests","phase":"http_assertions","status":"running"}'
           python3 -B "$GITHUB_WORKSPACE/supabase/tests/api_security.py" run
 
       - name: Remover contêineres, rede e chaves de teste
@@ -266,18 +261,25 @@ jobs:
           export DOCKER_HOST=unix:///var/run/docker.sock
           export DOCKER_CONFIG="$CI_DIRECTORY/docker"
           unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
-          status=0
+          umask 077
+          cli_status=0
+          network_status=0
           if [[ -f "$CI_DIRECTORY/start-attempted" ]]; then
             cd "$CI_DIRECTORY"
             env -i PATH="$PATH" HOME="$HOME" CI=true SUPABASE_TELEMETRY_DISABLED=1 \
               SUPABASE_HOME="$CI_DIRECTORY/cli-home" DOCKER_HOST="$DOCKER_HOST" DOCKER_CONFIG="$DOCKER_CONFIG" \
-              "$CI_DIRECTORY/bin/supabase" --workdir "$CI_DIRECTORY" stop --no-backup || status=$?
+              "$CI_DIRECTORY/bin/supabase" --workdir "$CI_DIRECTORY" stop --no-backup \
+              > "$CI_DIRECTORY/stop.log" 2>&1 || cli_status=$?
           fi
           if [[ -s "$CI_DIRECTORY/network-id" ]]; then
             network_id=$(cat "$CI_DIRECTORY/network-id")
             if [[ "$network_id" =~ ^[a-f0-9]{64}$ ]] && docker network inspect "$network_id" >/dev/null 2>&1; then
-              docker network rm "$network_id" || status=$?
+              docker network rm "$network_id" >/dev/null 2>&1 || network_status=$?
             fi
           fi
-          rm -f -- "$CI_DIRECTORY/start.log" "$CI_DIRECTORY/supabase/config.jsonc"
-          exit "$status"
+          printf '{"event":"api_cleanup","cli_exit_code":%s,"network_exit_code":%s}\n' "$cli_status" "$network_status"
+          rm -f -- "$CI_DIRECTORY/start.log" "$CI_DIRECTORY/stop.log" "$CI_DIRECTORY/supabase/config.jsonc"
+          if (( cli_status != 0 )); then
+            exit "$cli_status"
+          fi
+          exit "$network_status"
