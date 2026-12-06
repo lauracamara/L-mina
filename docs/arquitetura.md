@@ -185,13 +185,25 @@ Operações sensíveis não deverão depender exclusivamente do frontend. Autent
 
 # 6. Banco de dados
 
-O modelo conceitual inicial deverá representar os dados da plataforma de forma organizada. Neste estágio, não serão definidos SQL, tabelas físicas ou campos obrigatórios.
+As cinco [migrações iniciais](../supabase/migrations/) definem a base física abaixo para PostgreSQL 17. A contagem abrange objetos da aplicação criados pelas migrações. O esquema `auth` pertence ao Supabase. Os índices implícitos de chaves e restrições e as funções temporárias da suíte SQL ficam fora do inventário.
+
+| Domínio | Tabelas |
+|---|---|
+| Conta e autorização | `public.profiles`, `public.user_roles` |
+| Catálogo curricular | `public.subjects`, `public.topics`, `public.contents` |
+| Prática e diagnóstico | `public.questions`, `public.question_options`, `public.question_answer_keys`, `public.question_attempts`, `public.diagnostics`, `private.diagnostic_questions`, `private.diagnostic_answers`, `private.diagnostic_results` |
+| Trilhas e cronograma | `public.learning_paths`, `public.learning_path_items`, `public.study_plans`, `public.study_plan_items`, `public.study_sessions` |
+| Redações | `public.essays`, `public.essay_versions`, `public.essay_reviews`, `public.essay_competency_feedback` |
+
+O inventário prevê 22 tabelas (19 em `public` e 3 em `private`), 13 funções (8 em `public` e 5 em `private`), 6 gatilhos, 31 políticas RLS, 17 índices explícitos e 3 enums (`study_mode`, `learning_level` e `content_kind`). As 22 tabelas usam `ENABLE` e `FORCE ROW LEVEL SECURITY`. As tabelas privadas de diagnóstico ficam sem políticas de acesso direto aos clientes. As seções seguintes descrevem também entidades conceituais ainda previstas para etapas futuras.
 
 ## 6.1 Usuários e perfis
 
 Usuários representam pessoas autenticadas. Perfis podem armazenar informações funcionais associadas ao estudante ou ao usuário administrativo.
 
 Os relacionamentos deverão permitir distinguir estudantes de perfis administrativos sem criar cadastro público de administradores.
+
+A criação de `public.profiles` aceita `id` e `display_name`. O banco define `created_at` com `DEFAULT now()`. O perfil próprio continua legível, e o estudante pode editar `display_name`. A RLS exige que o `id` corresponda à sessão autenticada.
 
 ## 6.2 Disciplinas e assuntos
 
@@ -205,6 +217,10 @@ Conteúdos representam materiais de estudo, como aulas escritas, resumos, exempl
 
 Cada conteúdo deverá poder se relacionar a disciplina, assunto e nível.
 
+As tabelas `public.contents` e `public.questions` mantêm `created_by` e `reviewed_by` para auditoria. As políticas preservam a leitura de conteúdos publicados e de questões publicadas de prática pelo estudante. Os clientes devem selecionar explicitamente os campos de catálogo permitidos, inclusive nas representações retornadas por inserções e atualizações. A consulta de linha inteira em SQL, como `SELECT *`, requer acesso aos campos reservados.
+
+A RPC `public.get_catalog_audit(p_kind, p_item_id)` retorna `created_by` e `reviewed_by` do item indicado. `p_kind` aceita `content` ou `question`. A função confere `private.is_admin()` antes de consultar os dados, usa `search_path` vazio e concede execução ao papel `authenticated`. A autorização usa a mesma atribuição administrativa no banco que as políticas do catálogo. A autoria e a revisão continuam registradas pelos gatilhos editoriais.
+
 ## 6.4 Níveis de aprendizagem
 
 Os níveis básicos, intermediários, avançados e de nível de prova deverão apoiar a organização das trilhas.
@@ -216,6 +232,8 @@ Os critérios exatos de domínio permanecem pendentes e não deverão ser repres
 Diagnósticos deverão guardar informações sobre a avaliação inicial ou periódica do estudante e as lacunas identificadas.
 
 Os resultados deverão se relacionar ao usuário e aos assuntos avaliados.
+
+No fluxo implementado, o serviço autorizado atribui questões reservadas. O banco valida o estudante, a avaliação e a resposta, impede duplicidade e serializa submissão e conclusão. A prática mantém feedback imediato. Durante o diagnóstico, as RPCs não retornam correção ou gabarito. O resultado permanece no esquema `private` enquanto sua divulgação estiver pendente.
 
 ## 6.6 Questões e alternativas
 
@@ -461,7 +479,7 @@ Essas variáveis não deverão ser versionadas com seus valores reais em reposit
 
 Deverá haver separação entre desenvolvimento e produção quando aplicável. Dados, credenciais e configurações não deverão ser compartilhados desnecessariamente entre ambientes.
 
-O formato definitivo da configuração de ambientes permanece pendente.
+O banco permanece sem as migrações iniciais aplicadas em produção. A validação usa ambientes descartáveis dos runners hospedados pelo GitHub, com projetos, credenciais e dados fictícios exclusivos de cada execução. A implantação em produção depende de validação da revisão final e autorização própria. A configuração definitiva dos ambientes e a estratégia de backup permanecem pendentes.
 
 # 13. Boas práticas de desenvolvimento
 
@@ -497,7 +515,12 @@ Comentários deverão ser usados apenas quando esclarecem uma parte não evident
 
 Os testes deverão priorizar funcionalidades essenciais, como autenticação, autorização, trilhas, questões, registros de desempenho e integração segura com IA.
 
-A estratégia definitiva de testes permanece pendente.
+O workflow manual [Testes de banco](../.github/workflows/database-tests.yml) executa dois jobs independentes em Linux com a CLI Supabase 3.5.0 fixada por versão e checksum.
+
+- `database-tests` inicia PostgreSQL 17 descartável, aplica as cinco migrações em ordem pelo socket Unix, executa a suíte SQL com `ON_ERROR_STOP` e `ROLLBACK` e roda os sete cenários de concorrência em sessões independentes. O primeiro cenário tem duas variantes.
+- `api-security-tests` inicia PostgreSQL, Auth, PostgREST e Kong em bridge dedicada. As portas publicadas ficam em `127.0.0.1`. Após a verificação de saúde, os testes aplicam as migrações, recarregam o esquema do PostgREST e fazem requisições reais com identidades fictícias. A limpeza é executada ao término dos jobs, inclusive quando uma etapa de teste falha.
+
+A proprietária informou que a execução #6 passou e indicou `882210c` como último commit publicado. Os novos controles de `created_at` e de autoria e revisão aguardam validação da revisão que os inclui. O [README](../README.md#como-executar) descreve o acionamento manual, e a [revisão de segurança](../SECURITY-REVIEW.md) registra as evidências disponíveis.
 
 ## 13.9 Controle de versão
 
@@ -514,8 +537,9 @@ As seguintes decisões ainda não estão definidas:
 - Provedor de inteligência artificial.
 - Bibliotecas adicionais além da stack prevista.
 - Estratégia definitiva de gerenciamento de estado.
-- Estratégia de testes.
-- Modelo físico definitivo do banco de dados.
+- Ampliação dos testes para os módulos do MVP que ainda serão integrados.
+- Critérios de domínio e nivelamento e política de divulgação dos resultados de diagnósticos.
+- Política de retenção e exclusão de dados e permissões de revisão humana de redações.
 - Configuração definitiva dos ambientes.
 - Domínio da plataforma.
 - Política de backup.
@@ -526,6 +550,6 @@ Estas decisões deverão ser tomadas ao longo do desenvolvimento, sem alterar o 
 
 # 15. Observação final
 
-Esta arquitetura é uma proposta inicial. Ela deverá evoluir conforme a implementação, os testes e as necessidades reais da Lúmina.
+Esta arquitetura registra a base implementada e o desenho dos módulos que ainda serão desenvolvidos. Ela deverá evoluir conforme a implementação, os testes e as necessidades reais da Lúmina.
 
 As tecnologias e integrações previstas deverão continuar organizadas de forma simples e segura até que novas decisões sejam necessárias. Nenhuma alteração deverá contradizer os requisitos funcionais, a identidade visual ou o modelo de acesso definidos nos documentos existentes.

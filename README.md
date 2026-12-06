@@ -71,19 +71,10 @@ A plataforma deverá priorizar interface intuitiva, responsividade, modo claro e
 
 ## Tecnologias
 
-As seguintes tecnologias fazem parte da stack planejada. Elas ainda não estão configuradas ou integradas nesta fase:
-
-- React — construção das interfaces.
-- TypeScript — tipagem e organização do código.
-- Vite — ferramenta de desenvolvimento e build.
-- Tailwind CSS — estilização.
-- Supabase — banco de dados, autenticação e armazenamento.
-- PostgreSQL — banco de dados relacional.
-- Git e GitHub — versionamento e colaboração.
-- Vercel — hospedagem planejada da aplicação.
-- API de inteligência artificial — recursos inteligentes da plataforma.
-
-O provedor definitivo da API de inteligência artificial permanece pendente de definição.
+- **Frontend** — React, TypeScript, Vite e Tailwind CSS.
+- **Banco e autenticação** — PostgreSQL 17 e Supabase Auth.
+- **Versionamento e testes** — Git e GitHub Actions.
+- **Integrações previstas** — Vercel, Supabase Storage e API de IA, com provedor de IA a definir.
 
 ## Estrutura do projeto
 
@@ -95,25 +86,37 @@ A estrutura atual do repositório está organizada da seguinte forma:
 │   ├── PRD.md
 │   ├── identidade-visual.md
 │   └── arquitetura.md
+├── src/
+├── supabase/
+│   ├── migrations/
+│   └── tests/
+├── .github/workflows/database-tests.yml
+├── AGENTS.md
+├── SECURITY-REVIEW.md
 ├── README.md
 └── LICENSE
 ```
-
-Ainda não foram criadas as pastas da aplicação React ou outros diretórios de implementação.
 
 ## Documentação
 
 - **[PRD](docs/PRD.md)**: define a visão do produto, seus públicos, módulos, requisitos funcionais e não funcionais, critérios de aceitação, escopo do MVP e pontos pendentes.
 - **[Identidade visual](docs/identidade-visual.md)**: estabelece a identidade da marca, paleta, tipografia, componentes, responsividade e diretrizes de acessibilidade.
-- **[Arquitetura técnica](docs/arquitetura.md)**: descreve a organização técnica planejada, tecnologias, banco de dados, segurança, integrações e fluxos da plataforma.
+- **[Arquitetura técnica](docs/arquitetura.md)** registra o banco físico, os contratos de acesso e o desenho dos módulos previstos.
+- **[Revisões de segurança](SECURITY-REVIEW.md)** registra os achados históricos, as correções e o alcance das evidências.
 
 ## Status do desenvolvimento
 
-O projeto está em fase de planejamento e organização da documentação. A aplicação ainda não foi implementada e não há infraestrutura, dependências ou integração tecnológica configuradas.
+O MVP está em implementação. As cinco migrações iniciais definem a base de perfis, catálogo, prática, diagnósticos, trilhas, cronogramas e redações, com 22 tabelas. O frontend e as integrações dos módulos continuam em desenvolvimento. A implantação do banco em produção permanece pendente e nenhuma dessas migrações foi aplicada ao Supabase de produção.
+
+A proprietária informou sucesso nos dois jobs da execução **Testes de banco #6** e indicou `882210c` como último commit publicado. O SHA efetivo da execução deve ser conferido no checkout. As alterações posteriores de integridade do perfil e privacidade editorial, com seus novos casos SQL e HTTP, aguardam uma execução da revisão que as contém.
 
 ## Como executar
 
-As instruções de instalação e execução serão adicionadas quando a estrutura da aplicação estiver implementada.
+Para rodar o frontend localmente, use `npm ci` e `npm run dev`. Para validar o banco com Docker apenas no runner hospedado do GitHub, siga o procedimento abaixo.
+
+1. Após versionar a revisão a validar, abra **Actions → Testes de banco → Run workflow** e selecione a branch correspondente.
+2. Confirme o SHA exibido na execução. Em `database-tests`, verifique o PostgreSQL 17, as cinco migrações em ordem, a suíte SQL até `ROLLBACK` e os resultados dos cenários de concorrência.
+3. Em `api-security-tests`, verifique a inicialização de PostgreSQL, Auth, PostgREST e Kong, a aplicação das cinco migrações, a recarga do esquema, os marcadores das asserções HTTP e a limpeza. Consulte o [registro de segurança](SECURITY-REVIEW.md) para os marcos esperados e as limitações.
 
 ## Licença
 
