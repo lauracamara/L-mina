@@ -160,7 +160,7 @@ jobs:
 
   api-security-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -192,8 +192,8 @@ jobs:
           test "$("$directory/bin/supabase" --version)" = 3.5.0
           printf 'directory=%s\nproject=%s\n' "$directory" "$project" >> "$GITHUB_OUTPUT"
 
-      - name: Validar Auth e autorização pela API
-        timeout-minutes: 13
+      - name: Iniciar PostgreSQL, Auth, PostgREST e Kong descartáveis
+        timeout-minutes: 12
         env:
           CI_DIRECTORY: ${{ steps.api.outputs.directory }}
           CI_PROJECT: ${{ steps.api.outputs.project }}
@@ -203,32 +203,23 @@ jobs:
           export DOCKER_HOST=unix:///var/run/docker.sock
           export DOCKER_CONFIG="$CI_DIRECTORY/docker"
           unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+          test -S /var/run/docker.sock
           [[ "$CI_DIRECTORY" == "$RUNNER_TEMP"/lumina-api.* ]]
           test "$CI_PROJECT" = "lumina-api-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           printf '%s\n' '{"event":"api_setup","phase":"configuration","status":"running"}'
           python3 -B supabase/tests/api_security.py prepare
-          printf '%s\n' '{"event":"api_setup","phase":"migration_files","status":"running"}'
-
-          expected_migrations=(
-            20261205195500_profiles_and_roles.sql
-            20261205195600_curriculum_and_contents.sql
-            20261205195700_questions_diagnostics_and_attempts.sql
-            20261205195800_learning_paths_and_study_plans.sql
-            20261205195900_essays_and_reviews.sql
-          )
-          shopt -s nullglob
-          migrations=("$GITHUB_WORKSPACE"/supabase/migrations/*.sql)
-          test "${#migrations[@]}" -eq "${#expected_migrations[@]}"
-          for index in "${!expected_migrations[@]}"; do
-            migration=${migrations[index]}
-            test "${migration##*/}" = "${expected_migrations[index]}"
-            test -f "$migration"
-            test ! -L "$migration"
-            cp "$migration" "$CI_DIRECTORY/supabase/migrations/"
-          done
+          test ! -e "$CI_DIRECTORY/supabase/.link.json"
+          test ! -e "$CI_DIRECTORY/supabase/.temp"
+          test -z "$(ls -A "$CI_DIRECTORY/supabase/migrations")"
 
           printf '%s\n' '{"event":"api_setup","phase":"docker_network","status":"running"}'
-          network="$CI_PROJECT-internal"
+          docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || docker_version=''
+          # Docker < 28 lets hosts on the same L2 segment reach localhost publications.
+          if ! [[ "$docker_version" =~ ^([0-9]{2,3})\. ]] || (( 10#${BASH_REMATCH[1]} < 28 )); then
+            printf '%s\n' '{"event":"api_setup","phase":"docker_network","status":"failed","category":"docker_engine_version"}' >&2
+            exit 1
+          fi
+          network="$CI_PROJECT-bridge"
           for service in db auth rest kong; do
             if docker container inspect "supabase_${service}_$CI_PROJECT" >/dev/null 2>&1; then
               echo 'O nome de um contêiner temporário já existe.' >&2
@@ -239,12 +230,28 @@ jobs:
             echo 'O nome da rede temporária já existe.' >&2
             exit 1
           fi
-          docker network create --internal --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 \
-            "$network" > "$CI_DIRECTORY/network-id"
+          if ! docker network create --driver bridge --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 \
+            "$network" > "$CI_DIRECTORY/network-id" 2>/dev/null; then
+            printf '%s\n' '{"event":"api_setup","phase":"docker_network","status":"failed","category":"network_create"}' >&2
+            exit 1
+          fi
           network_id=$(cat "$CI_DIRECTORY/network-id")
           [[ "$network_id" =~ ^[a-f0-9]{64}$ ]]
           touch "$CI_DIRECTORY/start-attempted"
           python3 -B "$GITHUB_WORKSPACE/supabase/tests/api_startup.py" "$network_id"
+
+      - name: Aplicar migrações e validar Auth e autorização pela API
+        timeout-minutes: 6
+        env:
+          CI_DIRECTORY: ${{ steps.api.outputs.directory }}
+          CI_PROJECT: ${{ steps.api.outputs.project }}
+        run: |
+          set -euo pipefail
+          umask 077
+          unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+          export DOCKER_CONFIG="$CI_DIRECTORY/docker"
+          printf '%s\n' '{"event":"api_setup","phase":"stack_verification","status":"running"}'
+          python3 -B "$GITHUB_WORKSPACE/supabase/tests/api_security.py" migrate
           printf '%s\n' '{"event":"api_tests","phase":"http_assertions","status":"running"}'
           python3 -B "$GITHUB_WORKSPACE/supabase/tests/api_security.py" run
 

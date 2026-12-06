@@ -8,7 +8,7 @@ import sys
 from time import monotonic
 
 from api_security import config_file
-from ci_support import docker_command, require, runner_project
+from ci_support import checked_api_bridge, docker_command, require, runner_project
 
 
 SERVICES = {"db": "postgresql", "auth": "auth", "rest": "postgrest", "kong": "kong"}
@@ -31,7 +31,8 @@ CATEGORIES = (
     (r"unknown flag|unknown shorthand flag|invalid argument .* for .*flag", "cli_arguments"),
     (r"(?:invalid|failed to (?:load|parse)|error (?:parsing|decoding)).{0,80}(?:config|jsonc)|"
      r"(?:config|jsonc).{0,80}(?:unknown field|missing required field|invalid type)", "configuration"),
-    (r"(?:pull access denied|manifest unknown|failed to pull|toomanyrequests|rate limit)", "image_pull"),
+    (r"pull access denied|manifest unknown|failed to pull|(?:docker|registry|image|pull).{0,80}"
+     r"(?:toomanyrequests|rate limit)|toomanyrequests:.{0,80}pull", "image_pull"),
     (r"(?:no such network|network .{0,120} not found|failed to (?:create|attach|set up).{0,80}network)",
      "docker_network"),
     (r"address already in use|port is already allocated|failed to bind|bind for ", "port_binding"),
@@ -39,6 +40,11 @@ CATEGORIES = (
      r"temporary failure in name resolution|no such host", "connectivity"),
     (r"password authentication failed|invalid jwt|invalid signature|jwt secret.{0,60}(?:invalid|too short)",
      "credentials"),
+    (r"password authentication failed for user [\"']?postgres\b|\bsqlstate[\s:=]+28p01\b",
+     "postgresql_authentication"),
+    (r"(?:postgres(?:ql)?|database system).{0,60}"
+     r"(?:is starting up|not yet accepting connections|not ready|health check.{0,20}(?:failed|timed out))",
+     "postgresql_readiness"),
     (r"failed to (?:apply|run).{0,60}migration|error applying migration|\bsqlstate\s*[:= ]", "database_sql"),
     (r"unhealthy|health\s*check.{0,60}(?:failed|timed out)|container.{0,80}not ready", "health_check"),
     (r"no space left on device|out of memory|oomkilled", "runner_resources"),
@@ -117,17 +123,20 @@ def emit(report):
 
 def start(network_id):
     project = runner_project("api")
-    require(re.fullmatch(r"[a-f0-9]{64}", network_id), "Invalid internal network ID")
+    require(re.fullmatch(r"[a-f0-9]{64}", network_id), "Invalid dedicated network ID")
+    bridge = checked_api_bridge(project)
+    require(bridge["Id"] == network_id and not bridge["Containers"], "Bridge differs from the fresh CI network")
     directory = config_file().parent.parent.resolve()
     log = directory / "start.log"
     env = {
         "PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "CI": "true",
         "SUPABASE_TELEMETRY_DISABLED": "1", "SUPABASE_HOME": str(directory / "cli-home"),
+        "SUPABASE_SERVICES_HOSTNAME": "127.0.0.1",
         "DOCKER_HOST": "unix:///var/run/docker.sock", "DOCKER_CONFIG": str(directory / "docker"),
     }
     command = [
         str(directory / "bin" / "supabase"), "--workdir", str(directory),
-        "--network-id", network_id, "start", "--exclude",
+        "--network-id", bridge["Name"], "start", "--exclude",
         "realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor",
     ]
     emit({"event": "api_startup", "phase": "cli_start", "status": "running"})
@@ -169,6 +178,9 @@ def start(network_id):
             problems.add(service)
     if timed_out:
         facts["categories"].append("startup_deadline")
+    postgres_states = (first_problem.get("postgresql"), latest.get("postgresql"))
+    if result_code and any(state and state["health"] == "unhealthy" for state in postgres_states):
+        facts["categories"].append("postgresql_unhealthy")
     if result_code and not facts["categories"]:
         facts["categories"] = ["unclassified"]
     containers = {}

@@ -82,7 +82,9 @@ class DiagnosticsTests(unittest.TestCase):
         config = Path("ci-api-fake/supabase/config.jsonc")
         clock = patch.object(api_startup, "monotonic", side_effect=times) if times else \
             patch.object(api_startup, "monotonic", return_value=0)
+        bridge = {"Id": NETWORK, "Name": f"{PROJECT}-bridge", "Containers": {}}
         with (patch.object(api_startup, "runner_project", return_value=PROJECT),
+              patch.object(api_startup, "checked_api_bridge", return_value=bridge),
               patch.object(api_startup, "config_file", return_value=config),
               patch.object(Path, "open", mock_open()),
               patch.object(api_startup, "read_log", return_value=(text, False)),
@@ -94,7 +96,21 @@ class DiagnosticsTests(unittest.TestCase):
         report = emit.call_args.args[0]
         self.assertNotIn(CANARY, json.dumps(report))
         self.assertNotIn("SUPABASE_ACCESS_TOKEN", launch.call_args.kwargs["env"])
+        command = launch.call_args.args[0]
+        self.assertEqual(command[command.index("--network-id") + 1], bridge["Name"])
+        self.assertNotIn("--ignore-health-check", command)
         return result, report
+
+    def test_postgres_failure_keeps_safe_categories(self):
+        stopped = {"state": "running", "health": "unhealthy", "exit_code": 0, "oom_killed": False}
+        result, report = self.simulate_start(
+            1, [({"postgresql": stopped}, 1), ({}, 1)],
+            f'Starting database\npassword authentication failed for user "postgres": {CANARY}\n'
+            "database system is starting up\nAPI rate limit exceeded",
+        )
+        self.assertEqual(result, 1)
+        self.assertEqual(report["categories"], ["credentials", "postgresql_authentication",
+                                                "postgresql_readiness", "postgresql_unhealthy"])
 
     def test_cli_exit_survives_cleanup_and_last_snapshot_is_preserved(self):
         stopped = {"state": "exited", "health": "unhealthy", "exit_code": 2, "oom_killed": False}

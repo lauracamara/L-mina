@@ -9,12 +9,22 @@ import os
 from pathlib import Path
 import re
 import secrets
+import subprocess
 import sys
-from time import time
+from time import monotonic, sleep, time
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
-from ci_support import checked_container, psql, require, runner_project
+from ci_support import checked_api_database, psql, psql_command, require, runner_project
+
+
+MIGRATIONS = (
+    "20261205195500_profiles_and_roles.sql",
+    "20261205195600_curriculum_and_contents.sql",
+    "20261205195700_questions_diagnostics_and_attempts.sql",
+    "20261205195800_learning_paths_and_study_plans.sql",
+    "20261205195900_essays_and_reviews.sql",
+)
 
 
 def api_key(secret, role):
@@ -46,21 +56,28 @@ def prepare():
     config = {
         "project_id": project,
         "api": {"enabled": True, "port": 54321, "schemas": ["public"]},
-        "db": {"port": 54322, "major_version": 17, "password": secrets.token_hex(24),
-               "seed": {"enabled": False}},
+        "db": {"port": 54322, "major_version": 17, "seed": {"enabled": False}},
         "auth": {"enabled": True, "site_url": "http://127.0.0.1:54321",
                  "jwt_secret": secret, "anon_key": api_key(secret, "anon"),
                  "service_role_key": api_key(secret, "service_role"),
                  "email": {"enable_confirmations": False}},
         "analytics": {"enabled": False},
+        "realtime": {"enabled": False},
+        "storage": {"enabled": False},
     }
     with config_file().open("x", encoding="utf-8") as stream:
         json.dump(config, stream)
 
 
+class ApiResponseError(RuntimeError):
+    def __init__(self, actor, method, path, status, code):
+        self.status = status
+        self.code = code if isinstance(code, str) and re.fullmatch(r"(?:PGRST\d{3}|[0-9A-Z]{5})", code) else "-"
+        super().__init__(f"{actor} {method} {path}: unexpected HTTP {status} / {self.code}")
+
+
 class Api:
-    def __init__(self, host, auth):
-        self.host = host
+    def __init__(self, auth):
         self.keys = {"anon": auth["anon_key"], "service": auth["service_role_key"]}
         self.session_tokens = {}
 
@@ -77,7 +94,7 @@ class Api:
             require(schema == "private" and method == "GET", "Unexpected schema probe")
             request_headers["Accept-Profile"] = schema
         uri = path if query is None else f"{path}?{urlencode(query)}"
-        connection = HTTPConnection(self.host, 8000, timeout=8)
+        connection = HTTPConnection("127.0.0.1", 54321, timeout=8)
         try:
             connection.request(method, uri, body=None if payload is None else json.dumps(payload),
                                headers=request_headers)
@@ -92,10 +109,8 @@ class Api:
         except json.JSONDecodeError:
             raise RuntimeError(f"{actor} {method} {path}: non-JSON response (HTTP {status})") from None
         code = data.get("code") if isinstance(data, dict) else None
-        # Failures expose paths and recognized statuses only, never response bodies.
-        safe_code = code if isinstance(code, str) and re.fullmatch(r"(?:PGRST\d{3}|[0-9A-Z]{5})", code) else "-"
-        require(status in statuses and (not errors or code in errors),
-                f"{actor} {method} {path}: unexpected HTTP {status} / {safe_code}")
+        if status not in statuses or (errors and code not in errors):
+            raise ApiResponseError(actor, method, path, status, code)
         return data
 
     def rest(self, method, route, actor="anon", **options):
@@ -127,9 +142,54 @@ def matching_id(value):
     return {"id": f"eq.{value}"}
 
 
+def setup_event(phase, status, **fields):
+    print(json.dumps({"event": "api_setup", "phase": phase, "status": status, **fields}), flush=True)
+
+
+def migrate():
+    db = checked_api_database(runner_project("api"))
+    version = psql(db, "SHOW server_version_num")
+    require(re.fullmatch(r"17[0-9]{4}", version), "Wrong PostgreSQL version")
+    require(psql(db, "SELECT to_regclass('auth.users') IS NOT NULL "
+                "AND to_regclass('public.profiles') IS NULL") == "t", "Database is not fresh")
+    setup_event("database_ready", "ready", server_version_num=int(version))
+
+    directory = Path(os.environ["GITHUB_WORKSPACE"]) / "supabase" / "migrations"
+    files = sorted(directory.glob("*.sql"))
+    require(tuple(path.name for path in files) == MIGRATIONS
+            and all(path.is_file() and not path.is_symlink() for path in files), "Unexpected migration files")
+    for migration in files:
+        setup_event("migration_apply", "running", migration=migration.name)
+        with migration.open("rb") as source:
+            result = subprocess.run([*psql_command(db), "--single-transaction", "--file=-"],
+                                    stdin=source, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=30)
+        if result.returncode:
+            setup_event("migration_apply", "failed", migration=migration.name, exit_code=result.returncode)
+            raise RuntimeError("Application migration failed")
+    psql(db, "NOTIFY pgrst, 'reload schema'")
+    setup_event("schema_reload", "requested")
+
+
+def wait_for_schema(api):
+    deadline = monotonic() + 25
+    while True:
+        try:
+            rows = api.rest("GET", "profiles", "a", query={"select": "id", "limit": 1})
+            require(rows == [], "Unexpected profiles before fixtures")
+            setup_event("schema_reload", "ready")
+            return
+        except ApiResponseError as error:
+            if (error.status, error.code) not in {(404, "PGRST205"), (503, "PGRST002")}:
+                raise
+            require(monotonic() < deadline, "PostgREST did not load the application schema")
+            sleep(0.5)
+
+
 def identities_and_profiles(api, container):
     api.call("GET", "/auth/v1/user", statuses=(401, 403))
     a = api.new_identity("a")
+    wait_for_schema(api)
     b = api.new_identity("b")
     admin = api.new_identity("admin")
     require(len({a, b, admin}) == 3, "Fictitious identities must be distinct")
@@ -289,24 +349,18 @@ def run():
     project = runner_project("api")
     cfg = json.loads(config_file().read_text(encoding="utf-8"))
     require(cfg["project_id"] == project, "Unexpected API config project")
-    network = f"{project}-internal"
-    checked_container(project, "auth", network)
-    checked_container(project, "rest", network)
-    db, _ = checked_container(project, "db", network)
-    _, host = checked_container(project, "kong", network)
+    db = checked_api_database(project)
     require(psql(db, "SELECT current_setting('server_version_num')::int / 10000") == "17", "Wrong PostgreSQL version")
-    api = Api(host, cfg["auth"])
+    api = Api(cfg["auth"])
     student = identities_and_profiles(api, db)
     assessments(api, db, student, catalog(api))
 
 
 if __name__ == "__main__":
     try:
-        require(sys.argv[1:] in (["prepare"], ["run"]), "Invalid API test mode")
-        if sys.argv[1] == "prepare":
-            prepare()
-        else:
-            run()
+        modes = {"prepare": prepare, "migrate": migrate, "run": run}
+        require(len(sys.argv) == 2 and sys.argv[1] in modes, "Invalid API test mode")
+        modes[sys.argv[1]]()
     except RuntimeError as error:
         print(f"API regression failed: {error}", file=sys.stderr)
         sys.exit(1)

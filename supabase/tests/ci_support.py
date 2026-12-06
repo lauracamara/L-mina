@@ -35,25 +35,48 @@ def docker_json(category, name):
     return json.loads(result.stdout)[0]
 
 
-def checked_container(project, service, network=None):
+def checked_container(project, service, bridge=None):
     name = f"supabase_{service}_{project}"
     item = docker_json("container", name)
     require(item["Name"] == f"/{name}" and item["State"]["Running"], "Unexpected or stopped container")
     mode = item["HostConfig"]["NetworkMode"]
     require(mode != "host" and not mode.startswith("container:"), "Unsafe Docker network mode")
     networks = item["NetworkSettings"]["Networks"] or {}
-    require(set(networks) == ({network} if network else set()), "Unexpected container networks")
-    if not network:
+    require(set(networks) == ({bridge["Name"]} if bridge else set()), "Unexpected container networks")
+    if not bridge:
         return item["Id"], None
-    bridge = docker_json("network", network)
-    address = ipaddress.IPv4Address(networks[network]["IPAddress"])
-    require(bridge["Internal"] and bridge["Driver"] == "bridge"
-            and networks[network]["NetworkID"] == bridge["Id"]
-            and item["Id"] in bridge["Containers"]
+
+    endpoint = networks[bridge["Name"]]
+    address = ipaddress.IPv4Address(endpoint["IPAddress"])
+    require(endpoint["NetworkID"] == bridge["Id"] and item["Id"] in (bridge["Containers"] or {})
             and any(address in ipaddress.ip_network(subnet["Subnet"])
                     for subnet in bridge["IPAM"]["Config"] if ":" not in subnet["Subnet"]),
-            "Container is outside the internal CI bridge")
-    return item["Id"], str(address)
+            "Container is outside the dedicated CI bridge")
+    health = item["State"].get("Health")
+    require(health is None or health["Status"] == "healthy", "Disposable service is not healthy")
+
+    ports = {port: bindings for port, bindings in (item["NetworkSettings"]["Ports"] or {}).items() if bindings}
+    expected = {"db": ("5432/tcp", "54322"), "kong": ("8000/tcp", "54321")}.get(service)
+    loopback_ports = {expected[0]: [{"HostIp": "127.0.0.1", "HostPort": expected[1]}]} if expected else {}
+    require(ports == loopback_ports, "Unexpected published ports on disposable service")
+    return item["Id"], None
+
+
+def checked_api_bridge(project):
+    name = f"{project}-bridge"
+    bridge = docker_json("network", name)
+    require(bridge["Name"] == name and bridge["Driver"] == "bridge" and bridge["Internal"] is False
+            and (bridge["Options"] or {}).get("com.docker.network.bridge.host_binding_ipv4") == "127.0.0.1",
+            "Unexpected disposable bridge settings")
+    return bridge
+
+
+def checked_api_database(project):
+    bridge = checked_api_bridge(project)
+    services = ("db", "auth", "rest", "kong")
+    containers = {service: checked_container(project, service, bridge)[0] for service in services}
+    require(set(bridge["Containers"] or {}) == set(containers.values()), "Unexpected services on CI bridge")
+    return containers["db"]
 
 
 def psql_command(container, stop=True):
