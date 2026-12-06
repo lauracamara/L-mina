@@ -138,8 +138,11 @@ class Api:
         return user_id
 
 
-def matching_id(value):
-    return {"id": f"eq.{value}"}
+def matching_id(value, select=None):
+    query = {"id": f"eq.{value}"}
+    if select is not None:
+        query["select"] = select
+    return query
 
 
 def setup_event(phase, status, **fields):
@@ -195,11 +198,26 @@ def identities_and_profiles(api, container):
     require(len({a, b, admin}) == 3, "Fictitious identities must be distinct")
     psql(container, f"INSERT INTO public.user_roles (user_id, role_name) VALUES ('{admin}', 'admin');")
 
+    forged = "2000-01-01T00:00:00Z"
+    api.rest("POST", "profiles", "a", payload={"id": a, "display_name": "Forged date", "created_at": forged},
+             statuses=(403,), errors=("42501",))
+    timestamps = {}
     for actor, user_id in (("a", a), ("b", b)):
-        api.rest("POST", "profiles", actor, payload={"id": user_id, "display_name": f"CI student {actor}"},
-                 statuses=(201,))
+        profile = api.rest("POST", "profiles", actor,
+                           payload={"id": user_id, "display_name": f"CI student {actor}"}, statuses=(201,))
+        require(len(profile) == 1 and profile[0]["created_at"], "Profile creation returned no server timestamp")
+        timestamps[actor] = profile[0]["created_at"]
         visible = api.rest("GET", "profiles", actor, query={"select": "id,display_name"})
         require(visible == [{"id": user_id, "display_name": f"CI student {actor}"}], "Profile isolation failed")
+
+    original = {"id": a, "display_name": "CI student a", "created_at": timestamps["a"]}
+    api.rest("PATCH", "profiles", "a", query=matching_id(a),
+             payload={"display_name": "Rejected edit", "created_at": forged}, statuses=(403,), errors=("42501",))
+    require(api.rest("GET", "profiles", "a", query=matching_id(a)) == [original],
+            "Rejected timestamp update changed the profile")
+    updated = api.rest("PATCH", "profiles", "a", query=matching_id(a), payload={"display_name": "CI student a edited"})
+    require(updated == [{**original, "display_name": "CI student a edited"}],
+            "Allowed profile edit did not preserve the timestamp")
 
     api.rest("GET", "profiles", statuses=(401, 403), errors=("42501",))
     api.rest("POST", "profiles", "a", payload={"id": admin, "display_name": "Fictional wrong owner"},
@@ -212,19 +230,43 @@ def identities_and_profiles(api, container):
     require(psql(container, f"SELECT count(*) FROM public.user_roles WHERE user_id='{a}'") == "0",
             "Student obtained a privileged role")
     print("OK: Auth sessions, anonymous denial, profile isolation and role escalation denial", flush=True)
+    print("OK: server-controlled profile creation time and allowed owner edits", flush=True)
     return a
 
 
 def create(api, table, fields):
-    return api.rest("POST", table, "admin", payload=fields, statuses=(201,))[0]["id"]
+    return api.rest("POST", table, "admin", query={"select": "id"}, payload=fields, statuses=(201,))[0]["id"]
 
 
 def publish(api, table, item):
+    kind = {"contents": "content", "questions": "question"}[table]
+    audit_args = {"p_kind": kind, "p_item_id": item}
+    admin = api.user("admin")["id"]
+    require(api.rpc("get_catalog_audit", "admin", audit_args) == [{"created_by": admin, "reviewed_by": None}],
+            "Unpublished item must identify its author without reporting a reviewer")
     for status in ("in_review", "published"):
-        data = api.rest("PATCH", table, "admin", payload={"status": status}, query=matching_id(item))
+        data = api.rest("PATCH", table, "admin", payload={"status": status},
+                        query=matching_id(item, "status,published_at"))
         require(len(data) == 1 and data[0]["status"] == status, "Unexpected editorial transition")
-    require(data[0]["published_at"] and data[0]["reviewed_by"] == api.user("admin")["id"],
+    audit = api.rpc("get_catalog_audit", "admin", audit_args)
+    require(data[0]["published_at"] and audit == [{"created_by": admin, "reviewed_by": admin}],
             "Published item does not identify its authenticated reviewer")
+
+
+def check_catalog_privacy(api, table, kind, item, expected):
+    audit_args = {"p_kind": kind, "p_item_id": item}
+    for actor in ("a", "b"):
+        require(api.rest("GET", table, actor, query=matching_id(item, ",".join(expected))) == [expected],
+                "Published catalog fields unavailable to student")
+        api.rest("GET", table, actor, query=matching_id(item, "created_by,reviewed_by"),
+                 statuses=(403,), errors=("42501",))
+        api.rest("GET", table, actor, query={**matching_id(item, "id"), "created_by": "not.is.null"},
+                 statuses=(403,), errors=("42501",))
+        api.rpc("get_catalog_audit", actor, audit_args, statuses=(403,), errors=("42501",))
+    api.rest("GET", table, "admin", query=matching_id(item, "created_by,reviewed_by"),
+             statuses=(403,), errors=("42501",))
+    for actor, statuses in (("anon", (401, 403, 404)), ("service", (403, 404))):
+        api.rpc("get_catalog_audit", actor, audit_args, statuses=statuses, errors=("42501", "PGRST202"))
 
 
 def catalog(api):
@@ -233,17 +275,17 @@ def catalog(api):
     fields = {"topic_id": topic, "study_mode": "enem", "learning_level": "basic"}
     content = create(api, "contents", {**fields, "content_kind": "lesson", "title": "Synthetic lesson",
                                        "slug": "api-ci-lesson", "body": "Fictional content"})
-    api.rest("POST", "contents", "a",
+    api.rest("POST", "contents", "a", query={"select": "id"},
              payload={**fields, "content_kind": "lesson", "title": "Forbidden content",
                       "slug": "api-ci-forbidden", "body": "Fictional content"},
              statuses=(403,), errors=("42501",))
-    require(api.rest("GET", "contents", "a", query=matching_id(content)) == [], "Draft leaked")
-    api.rest("PATCH", "contents", "admin", query=matching_id(content), payload={"status": "published"},
+    require(api.rest("GET", "contents", "a", query=matching_id(content, "id")) == [], "Draft leaked")
+    api.rest("PATCH", "contents", "admin", query=matching_id(content, "id"), payload={"status": "published"},
              statuses=(400,), errors=("23514",))
     publish(api, "contents", content)
-    require(api.rest("GET", "contents", "a", query=matching_id(content))[0]["id"] == content,
-            "Published content unavailable")
-    api.rest("PATCH", "contents", "admin", query=matching_id(content), payload={"body": "Forbidden edit"},
+    check_catalog_privacy(api, "contents", "content", content,
+                          {"id": content, "title": "Synthetic lesson", "body": "Fictional content"})
+    api.rest("PATCH", "contents", "admin", query=matching_id(content, "id"), payload={"body": "Forbidden edit"},
              statuses=(400,), errors=("23514",))
 
     fixtures = []
@@ -251,17 +293,22 @@ def catalog(api):
         question = create(api, "questions", {**fields, "prompt": f"Synthetic {purpose}", "purpose": purpose})
         first = create(api, "question_options", {"question_id": question, "position": 1, "body": "Option A"})
         second = create(api, "question_options", {"question_id": question, "position": 2, "body": "Option B"})
-        api.rest("PATCH", "questions", "admin", query=matching_id(question), payload={"status": "in_review"})
-        api.rest("PATCH", "questions", "admin", query=matching_id(question), payload={"status": "published"},
+        question_id = matching_id(question, "id")
+        api.rest("PATCH", "questions", "admin", query=question_id, payload={"status": "in_review"})
+        api.rest("PATCH", "questions", "admin", query=question_id, payload={"status": "published"},
                  statuses=(400,), errors=("23514",))
         api.rest("POST", "question_answer_keys", "admin",
                  payload={"question_id": question, "correct_option_id": first, "explanation": "Synthetic key"},
                  statuses=(201,))
         publish(api, "questions", question)
+        if purpose == "practice":
+            check_catalog_privacy(api, "questions", "question", question,
+                                  {"id": question, "prompt": "Synthetic practice", "purpose": "practice"})
         api.rest("DELETE", "question_options", "admin", query=matching_id(first),
                  statuses=(400,), errors=("23514",))
         fixtures.append((question, first, second))
     print("OK: administrative catalog, review and publication rules", flush=True)
+    print("OK: editorial metadata limited to the authorized catalog audit RPC", flush=True)
     return fixtures
 
 
@@ -273,7 +320,7 @@ def assessments(api, container, student, fixtures):
                 "p_question_ids": [qid]}, statuses=statuses, errors=("42501", "PGRST202"))
     require(psql(container, "SELECT count(*) FROM public.diagnostics;") == "0", "Denied assignment persisted")
     for actor in ("a", "b"):
-        require(api.rest("GET", "questions", actor, query=matching_id(qid)) == [], "Reserved question leaked")
+        require(api.rest("GET", "questions", actor, query=matching_id(qid, "id")) == [], "Reserved question leaked")
         require(api.rest("GET", "question_options", actor, query={"question_id": f"eq.{qid}"}) == [],
                 "Reserved alternatives leaked")
         require(api.rest("GET", "question_answer_keys", actor) == [], "Answer keys leaked")

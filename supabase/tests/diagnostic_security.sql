@@ -37,9 +37,31 @@ INSERT INTO auth.users (id) VALUES
   ('10000000-0000-4000-8000-000000000001'),
   ('10000000-0000-4000-8000-000000000002'),
   ('10000000-0000-4000-8000-000000000003');
-INSERT INTO public.profiles (id, display_name) VALUES
-  ('10000000-0000-4000-8000-000000000002', 'Student A'),
-  ('10000000-0000-4000-8000-000000000003', 'Student B');
+INSERT INTO public.profiles (id, display_name) VALUES ('10000000-0000-4000-8000-000000000003', 'Student B');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true),
+       set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+SELECT private.diagnostic_test_error($sql$
+  INSERT INTO public.profiles (id, display_name, created_at)
+  VALUES (auth.uid(), 'Forged date', '2000-01-01 00:00:00+00')
+$sql$, '42501');
+INSERT INTO public.profiles (id, display_name) VALUES (auth.uid(), 'Student A');
+SELECT private.diagnostic_test_error($sql$
+  UPDATE public.profiles SET display_name = 'Rejected edit', created_at = '2000-01-01 00:00:00+00'
+  WHERE id = auth.uid()
+$sql$, '42501');
+SELECT private.diagnostic_test_check(
+  (SELECT display_name = 'Student A' AND created_at = transaction_timestamp()
+   FROM public.profiles WHERE id = auth.uid()),
+  'a denied profile edit leaves the name and server timestamp intact');
+UPDATE public.profiles SET display_name = 'Student A edited' WHERE id = auth.uid();
+SELECT private.diagnostic_test_check(
+  (SELECT display_name = 'Student A edited' AND created_at = transaction_timestamp()
+   FROM public.profiles WHERE id = auth.uid()),
+  'the owner can edit the profile name while keeping the original server timestamp');
+RESET ROLE;
+
 INSERT INTO public.user_roles (user_id, role_name)
 VALUES ('10000000-0000-4000-8000-000000000001', 'admin');
 INSERT INTO public.subjects (id, name, slug)
@@ -136,8 +158,11 @@ UPDATE public.questions SET status = 'published'
 WHERE topic_id = '20000000-0000-4000-8000-000000000002';
 
 SELECT private.diagnostic_test_check(
-  (SELECT count(*) = 4 AND bool_and(reviewed_by = auth.uid() AND published_at IS NOT NULL)
-   FROM public.questions WHERE topic_id = '20000000-0000-4000-8000-000000000002'),
+  (SELECT count(*) = 4 AND bool_and(
+     audit.created_by IS NOT DISTINCT FROM auth.uid()
+     AND audit.reviewed_by IS NOT DISTINCT FROM auth.uid() AND q.published_at IS NOT NULL)
+   FROM public.questions AS q CROSS JOIN LATERAL public.get_catalog_audit('question', q.id) AS audit
+   WHERE q.topic_id = '20000000-0000-4000-8000-000000000002'),
   'publication logs the reviewing administrator');
 SELECT private.diagnostic_test_error($sql$
   DELETE FROM public.question_options WHERE id = '40000000-0000-4000-8000-000000000011'
@@ -203,6 +228,12 @@ $sql$, '42501');
 SELECT private.diagnostic_test_error('SELECT * FROM private.diagnostic_questions', '42501');
 SELECT private.diagnostic_test_error('SELECT * FROM private.diagnostic_answers', '42501');
 SELECT private.diagnostic_test_error('SELECT * FROM private.diagnostic_results', '42501');
+SELECT private.diagnostic_test_error('SELECT created_by FROM public.questions', '42501');
+SELECT private.diagnostic_test_error('SELECT id FROM public.questions ORDER BY reviewed_by', '42501');
+SELECT private.diagnostic_test_error('SELECT * FROM public.questions', '42501');
+SELECT private.diagnostic_test_error($sql$
+  SELECT * FROM public.get_catalog_audit('question', '30000000-0000-4000-8000-000000000001')
+$sql$, '42501');
 
 SELECT private.diagnostic_test_check(
   (SELECT count(*) = 1 FROM public.questions WHERE topic_id = '20000000-0000-4000-8000-000000000002')
@@ -313,6 +344,18 @@ SELECT private.diagnostic_test_check(
   AND NOT has_table_privilege('anon', 'public.diagnostics', 'SELECT')
   AND NOT has_table_privilege('service_role', 'private.diagnostic_answers', 'INSERT'),
   'effective ACLs preserve anonymous denial and server-only assignment');
+SELECT private.diagnostic_test_check(
+  NOT has_column_privilege('authenticated', 'public.profiles', 'created_at', 'INSERT')
+  AND NOT has_column_privilege('authenticated', 'public.profiles', 'created_at', 'UPDATE')
+  AND NOT has_function_privilege('anon', 'public.get_catalog_audit(text,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.get_catalog_audit(text,uuid)', 'EXECUTE')
+  AND NOT EXISTS (
+    SELECT 1 FROM (VALUES ('public.contents'), ('public.questions')) AS catalog(table_name)
+    CROSS JOIN (VALUES ('created_by'), ('reviewed_by')) AS metadata(column_name)
+    CROSS JOIN (VALUES ('anon'), ('authenticated'), ('service_role')) AS client(role_name)
+    WHERE has_column_privilege(client.role_name::name, catalog.table_name,
+                               metadata.column_name, 'SELECT')),
+  'effective ACLs deny profile timestamp writes and direct access to editorial identities');
 
 -- Cross-domain regression fixtures run in the same transaction as the diagnostic tests.
 SET LOCAL ROLE authenticated;
@@ -351,9 +394,15 @@ $sql$, '23514');
 UPDATE public.contents SET status = 'published'
 WHERE id IN ('50000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000002');
 SELECT private.diagnostic_test_check(
-  (SELECT reviewed_by = auth.uid() AND published_at IS NOT NULL FROM public.contents
-   WHERE id = '50000000-0000-4000-8000-000000000001'),
+  (SELECT audit.created_by = auth.uid() AND audit.reviewed_by = auth.uid() AND c.published_at IS NOT NULL
+   FROM public.contents AS c CROSS JOIN LATERAL public.get_catalog_audit('content', c.id) AS audit
+   WHERE c.id = '50000000-0000-4000-8000-000000000001'),
   'content approval records the actual reviewer and server timestamp');
+SELECT private.diagnostic_test_check(
+  (SELECT created_by = auth.uid() AND reviewed_by IS NULL
+   FROM public.get_catalog_audit('content', '50000000-0000-4000-8000-000000000003')),
+  'administrators can audit drafts without inventing a reviewer');
+SELECT private.diagnostic_test_error('SELECT reviewed_by FROM public.contents', '42501');
 SELECT private.diagnostic_test_error($sql$
   UPDATE public.contents SET published_at = now()
   WHERE id = '50000000-0000-4000-8000-000000000001'
@@ -365,6 +414,15 @@ $sql$, '23514');
 
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true),
        set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+
+SELECT private.diagnostic_test_check(
+  (SELECT count(*) = 2 AND bool_and(status = 'published') FROM public.contents),
+  'students can read published content without editorial identities');
+SELECT private.diagnostic_test_error('SELECT reviewed_by FROM public.contents', '42501');
+SELECT private.diagnostic_test_error('SELECT id FROM public.contents WHERE created_by IS NOT NULL', '42501');
+SELECT private.diagnostic_test_error($sql$
+  SELECT * FROM public.get_catalog_audit('content', '50000000-0000-4000-8000-000000000001')
+$sql$, '42501');
 
 INSERT INTO public.study_plans (id, student_id, study_mode, title, start_date) VALUES
   ('60000000-0000-4000-8000-000000000001', auth.uid(), 'enem', 'Plan with content', current_date),
