@@ -1,0 +1,150 @@
+name: Testes de banco
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  database-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Obter a revisão selecionada
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Preparar CLI e configuração temporária
+        id: prepare
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+
+          directory=$(mktemp -d "$RUNNER_TEMP/lumina-db.XXXXXX")
+          project="lumina-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$directory/bin" "$directory/supabase/migrations" "$directory/cli-home" "$directory/docker"
+          printf '{"project_id":"%s","db":{"major_version":17,"port":54322,"seed":{"enabled":false}}}\n' \
+            "$project" > "$directory/supabase/config.jsonc"
+
+          archive="$directory/supabase_3.5.0_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --max-time 120 --output "$archive" \
+            'https://github.com/supabase/cli/releases/download/v3.5.0/supabase_3.5.0_linux_amd64.tar.gz'
+          printf '%s  %s\n' 'bde26c74b368a8f564e931fd2094c1549405ed62e047e42238eb8e38a9fa869c' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$directory/bin"
+          test "$("$directory/bin/supabase" --version)" = 3.5.0
+          printf 'directory=%s\nproject=%s\n' "$directory" "$project" >> "$GITHUB_OUTPUT"
+
+      - name: Validar PostgreSQL, migrações e regressões
+        timeout-minutes: 13
+        env:
+          CI_DIRECTORY: ${{ steps.prepare.outputs.directory }}
+          CI_PROJECT: ${{ steps.prepare.outputs.project }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          export DOCKER_CONFIG="$CI_DIRECTORY/docker"
+          unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+          test -S /var/run/docker.sock
+          test "$CI_PROJECT" = "lumina-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$CI_DIRECTORY" == "$RUNNER_TEMP"/lumina-db.* ]]
+
+          # The database starts with its Supabase schema and no application migrations.
+          test ! -e "$CI_DIRECTORY/supabase/.link.json"
+          test ! -e "$CI_DIRECTORY/supabase/.temp"
+          test -z "$(ls -A "$CI_DIRECTORY/supabase/migrations")"
+          container_name="supabase_db_$CI_PROJECT"
+          if docker container inspect "$container_name" >/dev/null 2>&1; then
+            echo 'Já existe um contêiner com o nome reservado para esta execução.' >&2
+            exit 1
+          fi
+          touch "$CI_DIRECTORY/start-attempted"
+          cd "$CI_DIRECTORY"
+          if ! env -i PATH="$PATH" HOME="$HOME" CI=true SUPABASE_TELEMETRY_DISABLED=1 \
+            SUPABASE_HOME="$CI_DIRECTORY/cli-home" DOCKER_HOST="$DOCKER_HOST" DOCKER_CONFIG="$DOCKER_CONFIG" \
+            "$CI_DIRECTORY/bin/supabase" --workdir "$CI_DIRECTORY" db start > "$CI_DIRECTORY/start.log" 2>&1; then
+            echo 'Falha ao iniciar o banco Supabase descartável.' >&2
+            docker container inspect --format '{{.State.Status}}' "$container_name" 2>/dev/null || true
+            exit 1
+          fi
+
+          container=$(docker container inspect --format '{{.Id}}' "$container_name")
+          [[ "$container" =~ ^[a-f0-9]{64}$ ]]
+          mode=$(docker container inspect --format '{{.HostConfig.NetworkMode}}' "$container")
+          case "$mode" in
+            host|container:*) echo 'Modo de rede incompatível com o isolamento.' >&2; exit 1 ;;
+          esac
+          networks=$(docker container inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$container")
+          while IFS= read -r network; do
+            if [[ -n "$network" ]]; then
+              docker network disconnect "$network" "$container"
+            fi
+          done <<< "$networks"
+          test "$(docker container inspect --format '{{len .NetworkSettings.Networks}}' "$container")" = 0
+
+          db_psql() {
+            docker exec -i --user postgres "$container" sh -c '
+              exec env -i PATH=/usr/local/bin:/usr/bin:/bin PGPASSWORD="$POSTGRES_PASSWORD" \
+                psql -X --no-password --host=/var/run/postgresql --port=5432 \
+                --username=postgres --dbname=postgres --set=ON_ERROR_STOP=1 "$@"
+            ' ci-psql "$@"
+          }
+
+          version=$(db_psql -Atc 'SHOW server_version_num')
+          [[ "$version" =~ ^17[0-9]{4}$ ]]
+          db_psql -c 'SHOW server_version'
+          test "$(db_psql -Atc "SELECT to_regclass('auth.users') IS NOT NULL AND to_regclass('public.profiles') IS NULL")" = t
+
+          expected_migrations=(
+            20261205195500_profiles_and_roles.sql
+            20261205195600_curriculum_and_contents.sql
+            20261205195700_questions_diagnostics_and_attempts.sql
+            20261205195800_learning_paths_and_study_plans.sql
+            20261205195900_essays_and_reviews.sql
+          )
+          shopt -s nullglob
+          migrations=("$GITHUB_WORKSPACE"/supabase/migrations/*.sql)
+          test "${#migrations[@]}" -eq "${#expected_migrations[@]}"
+          for index in "${!expected_migrations[@]}"; do
+            migration=${migrations[index]}
+            test "${migration##*/}" = "${expected_migrations[index]}"
+            test -f "$migration"
+            test ! -L "$migration"
+            printf 'Aplicando %s\n' "${expected_migrations[index]}"
+            db_psql --single-transaction --file=- < "$migration"
+          done
+
+          suite="$GITHUB_WORKSPACE/supabase/tests/diagnostic_security.sql"
+          test -f "$suite"
+          test ! -L "$suite"
+          db_psql --file=- < "$suite"
+
+      - name: Remover a instância descartável
+        if: ${{ always() && steps.prepare.outputs.directory != '' }}
+        timeout-minutes: 2
+        env:
+          CI_DIRECTORY: ${{ steps.prepare.outputs.directory }}
+          CI_PROJECT: ${{ steps.prepare.outputs.project }}
+        run: |
+          set -euo pipefail
+          [[ "$CI_DIRECTORY" == "$RUNNER_TEMP"/lumina-db.* ]]
+          test "$CI_PROJECT" = "lumina-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ ! -f "$CI_DIRECTORY/start-attempted" ]]; then
+            exit 0
+          fi
+          cd "$CI_DIRECTORY"
+          env -i PATH="$PATH" HOME="$HOME" CI=true SUPABASE_TELEMETRY_DISABLED=1 \
+            SUPABASE_HOME="$CI_DIRECTORY/cli-home" DOCKER_HOST=unix:///var/run/docker.sock \
+            DOCKER_CONFIG="$CI_DIRECTORY/docker" \
+            "$CI_DIRECTORY/bin/supabase" --workdir "$CI_DIRECTORY" stop --no-backup
