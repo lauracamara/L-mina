@@ -2,6 +2,14 @@
 
 > **"Da base à aprovação, um passo de cada vez."**
 
+## Acesse a Lúmina
+
+| Acesso | Disponibilidade |
+| --- | --- |
+| [![Site oficial](https://img.shields.io/badge/Site%20oficial-243B53?style=for-the-badge)](https://lumina-zeta-blush.vercel.app/) | Página inicial da Lúmina. |
+| [![Demonstração acadêmica sem login](https://img.shields.io/badge/Demonstra%C3%A7%C3%A3o%20acad%C3%AAmica-31595B?style=for-the-badge)](https://lumina-zeta-blush.vercel.app/demo) | Acesso sem login, com dados fictícios. |
+| [![Tutor Lúmina](https://img.shields.io/badge/Tutor%20L%C3%BAmina-547C91?style=for-the-badge)](https://lumina-m8czo17xr-lauasc08-1223.vercel.app/entrar) | Demonstração temporária com IA real em ambiente protegido, restrito à conta autorizada. |
+
 Lúmina é uma plataforma educacional web responsiva voltada a estudantes que se preparam para o ENEM e para concursos públicos.
 
 ## Sobre o projeto
@@ -152,7 +160,9 @@ A versão acadêmica vem ativada por padrão. O aviso orienta o uso de dados fic
 
 A [demonstração pública](https://lumina-zeta-blush.vercel.app/demo) abre sem conta e usa um catálogo fictício próprio. A equipe pode apresentar a parte conectada ao Staging com as contas de teste já existentes. O lote introdutório v3 foi publicado no Staging com 11 aulas, 11 questões de prática e 4 temas. Consulte o [roteiro de apresentação e a matriz](docs/implementacao.md#primeira-apresentação-conectada).
 
-Com a integração GitHub autorizada, publique a partir de uma branch de Preview, mantendo `main` fora desse envio. Confira no painel o ambiente **Preview** e o SHA aprovado. Valide `/demo`, a abertura direta de `/app/diagnostico`, login e isolamento com as contas fictícias. Mantenha `LUMINA_AI_ENABLED=false` e `VITE_STAGING_AI_READY=false` no primeiro deploy. O piloto de uma chamada tem uma sequência própria. [Deploys a partir do GitHub](https://vercel.com/docs/git/vercel-for-github) · [Roteiro do piloto](docs/piloto-ia.md)
+A versão acadêmica de 07/12/2026 foi publicada no [domínio oficial](https://lumina-zeta-blush.vercel.app/) pelo commit `5fe4e08730e6cddbe1c9c07cf1d125cc8a7da94d`, da branch `preview-lumina`. A página inicial recupera a composição original e oferece acesso direto à demonstração. O portal usa o design refinado de `3c4a8c9`.
+
+O projeto `lumina` na Vercel recebe publicações manuais pela CLI a partir do SHA aprovado. A demonstração usa o Lumina Staging, modo acadêmico ativo, cadastro público fechado e as flags `LUMINA_AI_ENABLED=false` e `VITE_STAGING_AI_READY=false`. Prepare a revisão em um deployment de produção sem atribuição automática de domínio. Confira o SHA e o ambiente antes de promover ao domínio oficial, mediante autorização. [Publicação na Vercel](https://vercel.com/docs/cli/deploy#skip-domain) · [Roteiro do piloto](docs/piloto-ia.md)
 
 ## Licença
 
