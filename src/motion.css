@@ -111,21 +111,20 @@
 
   :is(.motion-route, .ln-auth-panel, .ln-onboarding, .ln-reading):focus-within { animation: none; }
 
-  .site-hero > div, .site-hero .site-preview, [data-revealed] {
+  [data-revealed] {
     animation: motion-reveal var(--motion-reveal) var(--motion-out);
   }
 
   [data-revealed]:focus-within { animation: none; }
 
-  [data-revealed] .site-resources article,
   .ln-library-list > .ln-lesson:nth-child(-n+3) {
     animation: motion-enter var(--motion-reveal) var(--motion-out);
     animation-delay: calc(var(--motion-index, 0) * var(--motion-step));
     animation-fill-mode: backwards;
   }
 
-  :is(.site-resources article, .ln-library-list > .ln-lesson):nth-child(2) { --motion-index: 1; }
-  :is(.site-resources article, .ln-library-list > .ln-lesson):nth-child(3) { --motion-index: 2; }
+  .ln-library-list > .ln-lesson:nth-child(2) { --motion-index: 1; }
+  .ln-library-list > .ln-lesson:nth-child(3) { --motion-index: 2; }
   .ln-library-list > .ln-lesson:focus-within { animation: none; }
 
   details[open] > :is(.ln-list, .ln-form, .ln-section, .ln-metrics, .ln-journey ol) {
@@ -164,24 +163,6 @@
       transform: translateY(-2px);
       box-shadow: 0 5px 16px color-mix(in srgb, var(--ln-text) 9%, transparent);
     }
-
-    @supports (animation-timeline: view()) {
-      @media (min-width: 48rem) {
-        .site-preview { position: relative; }
-        .site-preview::after {
-          position: absolute;
-          inset: .85rem .85rem auto auto;
-          inline-size: 1.45rem;
-          block-size: 2px;
-          border-radius: 2px;
-          background: var(--ln-brand-dot);
-          content: '';
-          animation: motion-depth linear both;
-          animation-timeline: view();
-          pointer-events: none;
-        }
-      }
-    }
   }
 }
 
@@ -205,9 +186,4 @@
 @keyframes motion-skeleton {
   from { opacity: .7; transform: translateX(-100%); }
   to { opacity: .1; transform: translateX(100%); }
-}
-
-@keyframes motion-depth {
-  from { transform: translateY(0); }
-  to { transform: translateY(.45rem); }
 }
