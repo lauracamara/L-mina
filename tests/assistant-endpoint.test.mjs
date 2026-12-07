@@ -84,3 +84,32 @@ test('somente as contas do piloto avançam e uma questão reservada não chega a
     purpose: 'explanation', questionId: id, text: 'Ajude a entender', allowExternalProcessing: true,
   } })).status, 404)
 })
+
+test('o tutor orienta respostas proporcionais e sinaliza o limite informado pelo provedor', async () => {
+  const messages = []
+  const call = createAssistantEndpoint(config, async (url, options) => {
+    if (url.endsWith('/auth/v1/user')) return Response.json({ id, role: 'authenticated' })
+    if (url.includes('/rpc/')) return Response.json(true)
+    assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions')
+    messages.push(...JSON.parse(options.body).messages)
+    return Response.json({ choices: [{ finish_reason: 'length', message: { content: '20% de R$ 150 são R$ 30.' } }] })
+  })
+  const result = await call({ ...request, body: {
+    purpose: 'tutor', text: 'Qual o desconto de 20% sobre R$ 150?', allowExternalProcessing: true,
+  } })
+  assert.deepEqual(result, { status: 200, suggestion: '20% de R$ 150 são R$ 30.', truncated: true })
+  assert.equal(messages.length, 2)
+  assert.match(messages[0].content, /até três passos curtos/)
+  assert.match(messages[0].content, /20%, 0,2 e 0,20, são corretas/)
+  assert.match(messages[0].content, /sem antecipar a solução completa/)
+})
+
+test('uma estimativa marcada como truncada não é exibida como avaliação completa', async () => {
+  const call = createAssistantEndpoint(config, async url => {
+    if (url.endsWith('/auth/v1/user')) return Response.json({ id, role: 'authenticated' })
+    if (url.includes('/essay_versions?')) return Response.json([{ body: 'Redação inteiramente fictícia.' }])
+    if (url.includes('/rpc/')) return Response.json(true)
+    return Response.json({ choices: [{ finish_reason: 'length', message: { content: JSON.stringify(estimate) } }] })
+  })
+  assert.deepEqual(await call(request), { status: 503 })
+})

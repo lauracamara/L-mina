@@ -7,5 +7,9 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') res.setHeader('Allow', 'POST')
   const result = await assist(req)
   if (result.estimate) return res.status(result.status).json({ estimate: result.estimate })
-  return res.status(result.status).json(result.suggestion ? { suggestion: result.suggestion } : {})
+  if (result.suggestion) {
+    return res.status(result.status).json(result.truncated
+      ? { suggestion: result.suggestion, truncated: true } : { suggestion: result.suggestion })
+  }
+  return res.status(result.status).json({})
 }

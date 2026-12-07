@@ -8,25 +8,29 @@ Em 06/12/2026, o teste conectado confirmou login e renovação da sessão, cria�
 
 O percurso visual conectado posterior incluiu os dois papéis e uma versão fictícia de redação gravada e relida. A correção de largura mínima em `dbc5a67` foi retestada na demonstração com 24 verificações de páginas a 320 px nos temas claro e escuro. O navegador também confirmou a tela de conclusão e os próximos passos do diagnóstico demonstrativo.
 
-| PRD | Entrega disponível localmente | Validação ou decisão pendente |
+O ensaio manual da versão hospedada `8253d55` confirmou login da conta fictícia, leitura do perfil, releitura do diagnóstico concluído e acesso aos sete módulos conectados (biblioteca, questões, trilhas, cronograma, progresso, simulados e redação). Na [demonstração acadêmica pública](https://lumina-zeta-blush.vercel.app/demo), o acesso sem sessão da Vercel, o cadastro fechado, a navegação a 320 px e a correção com persistência local da prática também foram verificados. O Supabase de destino é o Lumina Staging, com `disable_signup=true`. A função do tutor respondeu HTTP 503 com a IA desativada.
+
+| PRD | Entrega e evidência disponível | Validação ou decisão pendente |
 | --- | --- | --- |
-| RF01 Cadastro e autenticação | Cadastro, login, sessão PKCE, recuperação, rotas protegidas e perfil ligados ao Supabase Auth. Chave pública do Staging aceita | Ensaio com as contas fictícias e teste de recuperação com uma caixa que receba mensagens |
+| RF01 Cadastro e autenticação | Login e perfil verificados no site hospedado. PKCE, rotas protegidas e recuperação implementados. Cadastro público fechado no site acadêmico e no Auth do Staging | Verificar a entrega do link de recuperação com uma caixa de teste que receba mensagens |
 | RF02 Modalidade | Seleção de ENEM ou Concursos e rotina editável no perfil, salva na conta autenticada | Persistência entre sessões e dispositivos no Staging |
-| RF03 Diagnóstico | Atribuição administrativa por modalidade e questões reservadas. Ao concluir, o estudante vê status e links para trilhas e cronograma | Ensaio conectado aprovado no Staging com uma questão fictícia, incluindo isolamento, proteção do gabarito e conclusão persistida |
+| RF03 Diagnóstico | Ensaio conectado aprovado com uma questão fictícia. Atribuição administrativa, proteção do gabarito, isolamento e conclusão verificados. O site hospedado releu o status persistido e exibiu os próximos passos | Ampliar o acervo reservado após revisão pedagógica |
 | RF04 Trilhas | Assuntos ordenados por pendências. Cálculo de domínio e data de revisão por modalidade, assunto e nível a partir das últimas respostas válidas | Critérios aprovados para o piloto. Ativação no Staging e validação com volume suficiente aguardam autorização |
 | RF05 Biblioteca | Filtros por modalidade, disciplina, assunto e nível. Após ensaio em PostgreSQL descartável e confirmação manual, o Staging recebeu 11 aulas, 11 questões, 33 alternativas, 11 gabaritos e 4 temas em rascunho | Revisão editorial antes da publicação dos materiais e validação de anexos, áudio e vídeo |
-| RF06–07 Exercícios e revisão | Prática com filtros por disciplina, assunto e dificuldade, correção por RPC e caderno ligado aos materiais do assunto | Percurso autenticado com catálogo e ampliação das fontes de questões |
-| RF08 Simulados | Simulado de prática transacional por modalidade e, em Concursos, por assuntos vinculados ao edital. Navegação e conferência antes do envio, resultado e histórico próprios. RPC validada por HTTP no runner | Validação conectada. Provas oficiais completas e tempo de prova |
-| RF09 IA | Endpoint autenticado na Vercel, escopo de redação validado por RLS, limite global e por conta no banco. Tutor no painel, explicações após prática e sugestões de revisão | Teste real com o provedor, aprovação de tratamento de dados e ativação. Chaves somente no servidor |
-| RF10 Cronograma | Criação, agendamento, reagendamento e registro de sessões pelos contratos existentes | Testar no Staging. Periodicidade, atualização automática e pesos seguem pendentes |
+| RF06–07 Exercícios e revisão | Prática com filtros, correção por RPC e caderno ligado ao assunto. O acesso autenticado a questões foi confirmado na versão hospedada e o modo público registrou e releu uma tentativa fictícia | Curar questões de provas anteriores e ampliar o acervo inédito |
+| RF08 Simulados | Simulado de prática por modalidade e edital, com conferência, resultado e histórico. RPC validada por HTTP, histórico conferido no ensaio conectado e página aberta na versão hospedada | Simulados completos e por área no ENEM. Ampliar a seleção por cargo, instituição e banca em Concursos |
+| RF09 IA | Endpoint autenticado na Vercel, escopo de redação validado por RLS e cotas no banco. O primeiro ensaio respondeu a um exercício fictício de porcentagem. O Preview foi removido. A revisão local ajusta concisão, renderização de fórmulas e aviso de limite | Validar a revisão em um segundo ensaio autorizado. A versão pública continua com IA desligada |
+| RF10 Cronograma | Agendamento, reagendamento e registro de sessões verificados no teste conectado. Cronograma acessado na versão hospedada | Periodicidade, atualização automática e pesos seguem pendentes |
 | RF11 Redação | Redação e versões persistidas, temas publicados, envio da versão e devolutiva qualitativa em cinco competências. Estimativa experimental separada das avaliações humanas | Definir disponibilidade de avaliadores e testar a estimativa com textos fictícios após autorização. Repertórios pendentes |
 | RF12 Editais | Catálogo persistido, vinculação editorial de assuntos a disciplinas, materiais e prática. Publicação exige revisão | Testes conectados, vínculos de provas oficiais e dados editoriais |
 | RF13 Desempenho | Tentativas, acertos, minutos, evidências por assunto e gráfico dos últimos sete dias | Validação autenticada e indicadores de domínio após os critérios pedagógicos |
 | RF14 Gamificação | Meta de frequência semanal, sequência e marcos pessoais. Pontos e ranking ficaram fora do MVP aprovado | Conferir atualização dos marcos com atividades conectadas |
 | RF15 Acessibilidade | Temas claro e escuro, navegação por teclado, formulários rotulados e gráficos com rótulos textuais | Verificação abrangente com tecnologias assistivas e futuros conteúdos multimídia |
-| RF16–17 Administração | Indicadores do catálogo carregado, disciplinas, assuntos, editais, temas, atribuição diagnóstica e rascunhos de aulas e questões com revisão | Validar com administrador fictício. Gestão de provas oficiais |
+| RF16–17 Administração | Indicadores do catálogo carregado, disciplinas, assuntos, editais, temas, atribuição diagnóstica e rascunhos de aulas e questões com revisão. Permissões editoriais confirmadas no teste conectado | Gestão de provas oficiais e configuração das cotas de IA pelo painel |
 
 ## Critérios atuais de revisão
+
+Na revisão editorial adicional do lote introdutório v2, a escala cartográfica e a concentração em massa foram conferidas com suas conversões de unidades. A questão de negação mantém alternativas distintas. Os quatro temas pedem desenvolvimento compatível com a modalidade e usam situações fictícias. Para a próxima revisão, explicite “concentração em massa, em g/L” no enunciado de Química. O texto de Direito Administrativo já delimita a explicação ao caráter introdutório e remete exigências específicas ao regime aplicável. O lote segue em rascunho no Lumina Staging.
 
 O caderno considera a última tentativa de cada questão publicada de prática. As sugestões priorizam questões com erro ainda pendente e recorrência de erros. Um novo acerto resolve a pendência. A sequência e a meta semanal contam dias com tentativas ou sessões concluídas. Uma regra aprovada pode configurar mínimo de questões distintas, percentual de acertos e intervalo de revisão por modalidade. O cálculo usa a última tentativa de cada questão, agrupa por assunto e nível e indica a data pelo intervalo desde a última prática em UTC. Replanejar exige confirmação do estudante. Nenhuma regra vem ativada e nenhuma promoção por frequência é concedida.
 
@@ -48,10 +52,10 @@ Na Vercel, `/api/study-assistant` valida a sessão no Auth do Staging, consulta 
 
 ## Primeira apresentação conectada
 
-1. Configure a URL e a chave pública do Lumina Staging no ambiente local. Rode `npm run dev -- --mode staging --host 127.0.0.1 --port 4179`. Cadastre dois endereços fictícios sob controle da equipe para confirmar os e-mails e testar a recuperação pelo mesmo navegador.
-2. Abra o catálogo aprovado, responda uma questão incorporando-a ao caderno e ao gráfico, crie e reagende uma atividade e registre uma sessão. Com a segunda conta, confirme que nenhum registro da primeira aparece. Exiba a bibliografia e o tema vindo do catálogo quando estiverem publicados.
-3. Depois das migrações incrementais, atribua um diagnóstico com a conta administrativa e conclua-o sem expor o resultado privado. Faça um simulado de prática, abra o histórico, salve uma versão de redação e registre o envio. Use `/demo` para apresentar fluxos sem rede.
-4. Na Vercel, configure as variáveis públicas para o Staging, confirme as rotas de `vercel.json` e cadastre no Auth os redirecionamentos `/app` e `/nova-senha` apenas no domínio autorizado. Commit, push e publicação exigem aprovação manual.
+1. Abra a [demonstração acadêmica](https://lumina-zeta-blush.vercel.app/demo) em janela privada. Mostre a escolha da modalidade, a biblioteca e uma questão de prática com feedback. Essa área funciona sem login e registra dados fictícios apenas no navegador.
+2. Mostre trilhas e cronograma, depois abra simulados e redação. Use um tema e um texto fictícios. Indique o que é demonstrativo e o que usa dados persistidos no Staging.
+3. Para a parte conectada, entre com a conta fictícia fornecida à equipe. Mostre o perfil e o diagnóstico já concluído, com status e próximos passos. Exiba o histórico de prática ou simulado sem compartilhar credenciais durante a apresentação.
+4. Informe que o cadastro público está fechado, a IA fica reservada ao Preview privado após autorização e o lote em rascunho depende de liberação editorial. O teste real de e-mail de recuperação exige uma caixa de teste com recebimento.
 
 ### Validação com as contas fictícias
 
