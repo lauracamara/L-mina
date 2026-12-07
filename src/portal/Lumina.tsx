@@ -29,6 +29,31 @@ const navigationGroups = [
   ['acompanhar', 'Acompanhar', ['erros', 'progresso']],
   ['conta', 'Conta e recursos', ['editais', 'perfil', 'administracao']],
 ] as const satisfies ReadonlyArray<readonly [string, string, readonly Page[]]>
+type SidebarIconName = typeof navigationGroups[number][2][number] | 'sair'
+const sidebarIconPaths: Record<SidebarIconName, string> = {
+  painel: 'M4 4h7v7H4zM15 4h5v7h-5zM4 15h7v5H4zM15 15h5v5h-5z',
+  diagnostico: 'M7 5H5v15h14V5h-2M9 3h6v4H9zM8 14h2l2-4 2 6 2-2',
+  cronograma: 'M4 6h16v14H4zM8 3v5m8-5v5M4 10h16m-12 5h3',
+  trilhas: 'M5 5a2 2 0 1 0 4 0 2 2 0 0 0-4 0Zm10 14a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM9 5h7a3.5 3.5 0 0 1 0 7H8a3.5 3.5 0 0 0 0 7h7',
+  biblioteca: 'M3 5h5v14H3zM8 5h5v14H8zM14 6l4-1 3 13-4 1z',
+  questoes: 'M8 4H5v16h14V4h-3M8 3h8v3H8zM8 13l2 2 5-5',
+  simulados: 'M9 3h6m-3 0v3m6 2 2-2m-1 7a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-7-3v4l2 1',
+  redacao: 'M12 19h8M5 19l1-4L16 5l3 3L9 18l-4 1Zm9-12 3 3',
+  erros: 'M7 4h13v16H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm1 0v16m4-10 4 4m0-4-4 4',
+  progresso: 'M4 4v16h16M8 16l4-4 3 2 5-6m-4 0h4v4',
+  editais: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
+  perfil: 'M15.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1',
+  administracao: 'M4 7h16M4 17h16M9 4v6m6 4v6',
+  sair: 'M11 5H5v14h6m-2-7h11m-4-4 4 4-4 4',
+}
+
+function SidebarIcon({ name }: { name: SidebarIconName }) {
+  return <svg aria-hidden="true" focusable="false" className="ln-nav-icon" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+    <path d={sidebarIconPaths[name]} />
+  </svg>
+}
+
 type Theme = 'light' | 'dark'
 const authPages = new Set(['entrar', 'cadastro', 'recuperar', 'nova-senha'])
 const tutorPages = new Set<Page>(['painel', 'biblioteca', 'questoes', 'cronograma', 'progresso', 'erros', 'trilhas', 'redacao', 'editais'])
@@ -188,12 +213,16 @@ function Workspace({ demo, user, page, focus, go, savedRoutine, theme, onThemeCh
                 navigate(`${prefix}/${path}`)
                 document.getElementById('area-estudo')?.focus({ preventScroll: true })
               }}>
-              {entry[1]}
+              <SidebarIcon name={path} />
+              <span>{entry[1]}</span>
             </a></li>
           })}</ul>
         </div>)}
       </nav>
-      <button type="button" className="ln-sign-out" onClick={logout}>{demo ? 'Voltar ao início' : 'Encerrar sessão'}</button>
+      <button type="button" className="ln-sign-out" onClick={logout}>
+        <SidebarIcon name="sair" />
+        {demo ? 'Voltar ao início' : 'Encerrar sessão'}
+      </button>
     </aside>
       <main id="area-estudo" className="ln-main" tabIndex={-1}>
         {academicDemo && <AcademicNotice />}

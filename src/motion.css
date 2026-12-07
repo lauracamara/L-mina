@@ -11,18 +11,12 @@
 .motion-arrow,
 .motion-theme-icon { display: inline-block; }
 
-.ln-sidebar nav a[aria-current='page'] {
-  box-shadow: inset 3px 0 var(--ln-accent);
-}
-
 .ln-lesson:focus-within { background: var(--ln-soft); }
 .ln-recommendation:focus-within { border-color: var(--ln-accent); }
 .ln-link-button:active:not(:disabled) { text-decoration-thickness: 2px; }
 
 .ln-icon-button:active:not(:disabled),
-.ln-button:active:not(:disabled),
-.ln-sidebar nav a:active,
-.ln-sign-out:active {
+.ln-button:active:not(:disabled) {
   box-shadow: inset 0 0 0 2px currentColor;
 }
 
