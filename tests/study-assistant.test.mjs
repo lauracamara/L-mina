@@ -29,7 +29,7 @@ test('the provider receives bounded input without the account id, and its errors
       assert.equal(request.maxOutputTokens, 800)
       assert.equal(request.signal instanceof AbortSignal, true)
       assert.equal('userId' in request, false)
-      return 'Observe a unidade em cada eixo.'
+      return { text: 'Observe a unidade em cada eixo.', finishReason: 'stop' }
     } },
   })
   assert.deepEqual(await assist(input), { status: 200, suggestion: 'Observe a unidade em cada eixo.' })

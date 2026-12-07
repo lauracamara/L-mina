@@ -17,9 +17,11 @@ export function createStudyAssistant({ provider, reserve }) {
       const allowed = await reserve({ userId, inputCharacters: text.length, outputTokens: maxOutputTokens })
       if (!allowed) return { status: 429 }
       const answer = await provider.generate({ purpose, text: text.trim(), maxOutputTokens, signal: AbortSignal.timeout(12_000) })
-      return typeof answer === 'string' && answer.trim() && answer.length <= maxInputCharacters
-        ? { status: 200, suggestion: answer.trim() }
-        : { status: 503 }
+      const output = typeof answer?.text === 'string' ? answer.text.trim() : ''
+      if (!output || output.length > maxInputCharacters) return { status: 503 }
+      return answer.finishReason === 'length'
+        ? { status: 200, suggestion: output, truncated: true }
+        : { status: 200, suggestion: output }
     } catch {
       return { status: 503 }
     }

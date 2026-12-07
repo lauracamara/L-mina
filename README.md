@@ -2,6 +2,14 @@
 
 > **"Da base à aprovação, um passo de cada vez."**
 
+## Acesse a Lúmina
+
+| Acesso | Disponibilidade |
+| --- | --- |
+| [![Site oficial](https://img.shields.io/badge/Site%20oficial-243B53?style=for-the-badge)](https://lumina-zeta-blush.vercel.app/) | Página inicial da Lúmina. |
+| [![Demonstração acadêmica sem login](https://img.shields.io/badge/Demonstra%C3%A7%C3%A3o%20acad%C3%AAmica-31595B?style=for-the-badge)](https://lumina-zeta-blush.vercel.app/demo) | Acesso sem login, com dados fictícios. |
+| [![Tutor Lúmina](https://img.shields.io/badge/Tutor%20L%C3%BAmina-547C91?style=for-the-badge)](https://lumina-m8czo17xr-lauasc08-1223.vercel.app/entrar) | Demonstração temporária com IA real em ambiente protegido, restrito à conta autorizada. |
+
 Lúmina é uma plataforma educacional web responsiva voltada a estudantes que se preparam para o ENEM e para concursos públicos.
 
 ## Sobre o projeto
@@ -132,7 +140,7 @@ Reinicie o Vite. No painel Auth do Staging, configure os redirecionamentos de co
 
 A área autenticada usa as tabelas e RPCs do Staging para perfil, prática, trilhas, cronograma e redações. O formulário de perfil e o seletor de modalidade salvam as preferências na conta. As duas migrações incrementais foram aplicadas no Staging após os testes SQL e HTTP. A primeira carga fictícia foi publicada pela conta administrativa de teste. A [matriz do PRD](docs/implementacao.md) descreve os testes conectados e as validações pendentes.
 
-A integração de IA fica desativada até a aprovação do provedor e do tratamento de dados. O endpoint valida sessão, autoria da versão e cota persistente. O laboratório distingue avaliações humanas, estimativas automatizadas registradas e sugestões do tutor. A [matriz do PRD](docs/implementacao.md) registra a configuração e os limites do piloto.
+O piloto de IA tem GroqCloud aprovado como provedor. A ativação depende de autorização e da configuração secreta de Preview. O endpoint valida sessão, conta na lista do piloto, autoria da versão e cota persistente. O laboratório distingue avaliações humanas, estimativas automatizadas registradas e sugestões do tutor. Consulte o [roteiro do piloto](docs/piloto-ia.md).
 
 ### Validação do banco
 
@@ -144,7 +152,17 @@ O Docker é usado apenas no runner hospedado do GitHub para este workflow.
 
 ### Preparação para Vercel
 
-O build do Vite é gerado em `dist` por `npm run build`. O `vercel.json` encaminha as rotas do estudante, da demonstração e da autenticação para a aplicação. Configure apenas as variáveis públicas do Staging e inclua o domínio aprovado nos redirecionamentos Auth antes de publicar um ambiente conectado.
+Use o preset Vite no ambiente **Preview** da Vercel. O comando `npm run build` gera `dist`. O `vercel.json` encaminha as rotas do estudante, da demonstração e da autenticação para a aplicação. A função `/api/study-assistant` tem rota própria e permanece desativada até o piloto autorizado.
+
+Em Preview, configure `VITE_STAGING_URL=https://fnoiajqlydqqdxjesnzq.supabase.co`, `VITE_STAGING_PUBLISHABLE_KEY` com a chave pública desse projeto e `VITE_STAGING_READY=true`. Cadastre as URLs completas `/app` e `/nova-senha` do domínio de Preview aprovado na lista de redirecionamento do Auth do Staging, mediante autorização. Para testar a entrega de e-mail, use uma caixa de teste com recebimento e abra o link no mesmo navegador que iniciou a solicitação. Preserve contas e senhas de teste fora da configuração publicada.
+
+A versão acadêmica vem ativada por padrão. O aviso orienta o uso de dados fictícios, e o cadastro público precisa permanecer fechado também no Supabase Auth do Staging. O lançamento futuro pode desativar o modo acadêmico com `VITE_ACADEMIC_DEMO=false` e reabrir o cadastro no Auth mediante aprovação.
+
+A [demonstração pública](https://lumina-zeta-blush.vercel.app/demo) abre sem conta e usa um catálogo fictício próprio. A equipe pode apresentar a parte conectada ao Staging com as contas de teste já existentes. O lote introdutório v3 foi publicado no Staging com 11 aulas, 11 questões de prática e 4 temas. Consulte o [roteiro de apresentação e a matriz](docs/implementacao.md#primeira-apresentação-conectada).
+
+A versão acadêmica de 07/12/2026 foi publicada no [domínio oficial](https://lumina-zeta-blush.vercel.app/) pelo commit `5fe4e08730e6cddbe1c9c07cf1d125cc8a7da94d`, da branch `preview-lumina`. A página inicial recupera a composição original e oferece acesso direto à demonstração. O portal usa o design refinado de `3c4a8c9`.
+
+O projeto `lumina` na Vercel recebe publicações manuais pela CLI a partir do SHA aprovado. A demonstração usa o Lumina Staging, modo acadêmico ativo, cadastro público fechado e as flags `LUMINA_AI_ENABLED=false` e `VITE_STAGING_AI_READY=false`. Prepare a revisão em um deployment de produção sem atribuição automática de domínio. Confira o SHA e o ambiente antes de promover ao domínio oficial, mediante autorização. [Publicação na Vercel](https://vercel.com/docs/cli/deploy#skip-domain) · [Roteiro do piloto](docs/piloto-ia.md)
 
 ## Licença
 

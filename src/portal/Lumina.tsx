@@ -1,29 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import App from '../App'
 import { supabase } from '../lib/supabase'
+import { AcademicNotice, academicDemo } from './academic'
 import { AuthScreen, useSession } from './auth'
 import type { AuthPage } from './auth'
 import { defaultRoutine, modeName, readLocal, saveLocal, validRoutine } from './model'
 import type { Mode, Profile, Routine } from './model'
 import { canManageCatalog, profile, saveProfile } from './services'
-import { Notice, Status, useResource } from './ui'
-import { LearningPage } from './pages'
+import { Loading, ModuleContent, Notice, Status, useResource } from './ui'
+import { tutorEnabled } from './assistant-client'
+import { useTutorConversation } from './tutor-conversation'
 import './portal.css'
+import './tutor.css'
+
+const TutorPanel = lazy(() => import('./tutor-panel'))
+const LearningPage = lazy(async () => ({ default: (await import('./pages')).LearningPage }))
 
 const pages = [
-  ['painel', 'Visão geral', '⌂'], ['biblioteca', 'Biblioteca', '▤'], ['questoes', 'Questões', '◇'],
-  ['cronograma', 'Cronograma', '◷'], ['progresso', 'Progresso', '↗'], ['erros', 'Caderno de erros', '▧'],
-  ['trilhas', 'Trilhas', '≋'],
-  ['simulados', 'Simulados', '▣'], ['diagnostico', 'Diagnóstico', '◎'], ['redacao', 'Redação', '✎'],
-  ['editais', 'Editais', '▥'],
-  ['perfil', 'Meu perfil', '◉'], ['administracao', 'Administração', '▦'],
+  ['painel', 'Visão geral'], ['biblioteca', 'Biblioteca'], ['questoes', 'Questões'],
+  ['cronograma', 'Cronograma'], ['progresso', 'Progresso'], ['erros', 'Caderno de erros'], ['trilhas', 'Trilhas'],
+  ['simulados', 'Simulados'], ['diagnostico', 'Diagnóstico'], ['redacao', 'Redação'],
+  ['editais', 'Editais'], ['perfil', 'Meu perfil'], ['administracao', 'Administração'], ['tutor', 'Tutor Lúmina'],
 ] as const
 export type Page = typeof pages[number][0]
+const navigationGroups = [
+  ['Estudar', ['painel', 'diagnostico', 'cronograma', 'trilhas', 'biblioteca', 'questoes', 'simulados', 'redacao']],
+  ['Acompanhar', ['erros', 'progresso']],
+  ['Conta e recursos', ['editais', 'perfil', 'administracao']],
+] as const satisfies ReadonlyArray<readonly [string, readonly Page[]]>
+type Theme = 'light' | 'dark'
 const authPages = new Set(['entrar', 'cadastro', 'recuperar', 'nova-senha'])
+const tutorPages = new Set<Page>(['painel', 'biblioteca', 'questoes', 'cronograma', 'progresso', 'erros', 'trilhas', 'redacao', 'editais'])
 
 export function Lumina() {
   const [route, setRoute] = useState(location.pathname + location.search)
+  const [theme, setTheme] = useState<Theme>(() => {
+    const preference = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    return readLocal('theme', preference) === 'dark' ? 'dark' : 'light'
+  })
   const { session, pending } = useSession()
   const go = useCallback((path: string, replace = false) => {
     if (path !== location.pathname + location.search) {
@@ -51,17 +66,25 @@ export function Lumina() {
     if (area === 'app' && !pending && !session) go('/entrar', true)
   }, [area, pending, session, go])
 
-  if (area === 'app' && (pending || !session)) return <main className="ln-transition"><Notice>Verificando acesso…</Notice></main>
+  if (area === 'app' && (pending || !session)) return <main className="ln-transition" data-theme={theme}>
+    {pending ? <Loading message="Verificando acesso…" /> : <Notice>Redirecionando para o login…</Notice>}
+  </main>
   if (demo || (area === 'app' && session)) {
     const user = demo ? 'demonstracao' : session?.user.id ?? ''
-    return <Workspace key={user} demo={demo} user={user} page={page} focus={focus} go={go} savedRoutine={session?.user.user_metadata.lumina_routine} />
+    return <Workspace key={user} demo={demo} user={user} page={page} focus={focus} go={go} savedRoutine={session?.user.user_metadata.lumina_routine}
+      theme={theme} onThemeChange={() => {
+        const next = theme === 'light' ? 'dark' : 'light'
+        saveLocal('theme', next)
+        setTheme(next)
+      }} />
   }
-  if (authPages.has(area)) return <AuthScreen key={area} page={area as AuthPage} session={session} pending={pending} go={go} />
-  return <App />
+  if (authPages.has(area)) return <AuthScreen key={area} page={area as AuthPage} session={session} pending={pending} go={go} theme={theme} />
+  return <App theme={theme} />
 }
 
-function Workspace({ demo, user, page, focus, go, savedRoutine }: {
+function Workspace({ demo, user, page, focus, go, savedRoutine, theme, onThemeChange }: {
   demo: boolean; user: string; page: Page; focus?: string; go: (path: string, replace?: boolean) => void; savedRoutine: unknown
+  theme: Theme; onThemeChange: () => void
 }) {
   const prefix = demo ? '/demo' : '/app'
   const key = `${user}:routine`
@@ -70,8 +93,11 @@ function Workspace({ demo, user, page, focus, go, savedRoutine }: {
     const local: unknown = readLocal(key, defaultRoutine)
     return validRoutine(local) ? local : defaultRoutine
   })
-  const [theme, setTheme] = useState(() => readLocal<'light' | 'dark'>('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
   const [menu, setMenu] = useState(false)
+  const [tutorOpen, setTutorOpen] = useState(false)
+  const tutorButton = useRef<HTMLButtonElement>(null)
+  const tutorOrigin = useRef(`${prefix}/painel`)
+  const tutor = useTutorConversation(!demo && tutorEnabled)
   const menuButton = useRef<HTMLButtonElement>(null)
   const navigation = useRef<HTMLElement>(null)
   const [signOutError, setSignOutError] = useState(false)
@@ -82,15 +108,32 @@ function Workspace({ demo, user, page, focus, go, savedRoutine }: {
   const loadCatalogAccess = useCallback(async () => demo || await canManageCatalog(), [demo])
   const { resource: catalogAccess } = useResource(loadCatalogAccess)
   const showAdministration = demo || (catalogAccess.state === 'ready' && catalogAccess.data)
+  const showTutorDock = tutorPages.has(page) && resource.state === 'ready' && Boolean(resource.data)
   useEffect(() => {
-    document.getElementById('area-estudo')?.focus({ preventScroll: true })
-  }, [page])
+    const main = document.getElementById('area-estudo')
+    if (main) {
+      main.scrollTop = 0
+      main.focus({ preventScroll: true })
+    }
+  }, [page, focus])
   useEffect(() => {
     if (!menu) return
     navigation.current?.querySelector('a')?.focus()
   }, [menu])
 
-  const navigate = (dest: string) => { setMenu(false); go(dest) }
+  const navigate = (dest: string) => { setMenu(false); setTutorOpen(false); go(dest) }
+  function closeTutor() {
+    setTutorOpen(false)
+    requestAnimationFrame(() => tutorButton.current?.focus({ preventScroll: true }))
+  }
+  function expandTutor() {
+    tutorOrigin.current = location.pathname + location.search
+    navigate(`${prefix}/tutor`)
+  }
+  function returnToTutorWindow() {
+    navigate(tutorOrigin.current)
+    setTutorOpen(true)
+  }
   async function updateMode(value: Mode) {
     if (savingMode || value === routine.mode) return
     setModeError(false)
@@ -113,50 +156,76 @@ function Workspace({ demo, user, page, focus, go, savedRoutine }: {
     } catch { setSignOutError(true) }
   }
 
-  return <div className="ln-shell" data-theme={theme} onKeyDown={event => {
+  return <div className={`ln-shell${showTutorDock ? ' ln-shell-tutor' : ''}`} data-theme={theme} onKeyDown={event => {
     if (event.key === 'Escape' && menu) { setMenu(false); menuButton.current?.focus() }
   }}>
     <a className="skip-link" href="#area-estudo">Pular para a área de estudo</a>
-    <aside className={`ln-sidebar${menu ? ' ln-sidebar-open' : ''}`}>
+    <header className="ln-topbar">
+      <button type="button" className="ln-menu ln-icon-button" ref={menuButton} aria-expanded={menu} aria-controls="ln-sidebar" onClick={() => setMenu(value => !value)}>{menu ? 'Fechar menu' : 'Abrir menu'}</button>
+      <span className="ln-top-label">Meus estudos</span>
+      <div className="ln-controls">
+        <select aria-label="Modalidade de estudo" value={routine.mode} disabled={savingMode || (!demo && (page === 'perfil' || resource.state !== 'ready' || !resource.data))}
+          onChange={event => void updateMode(event.target.value as Mode)}>
+          {Object.entries(modeName).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <button className="ln-icon-button" type="button" aria-label="Modo escuro" aria-pressed={theme === 'dark'} onClick={onThemeChange}>
+          <span key={theme} className="motion-theme-icon" aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span>
+        </button>
+      </div>
+    </header>
+    <aside id="ln-sidebar" className={`ln-sidebar${menu ? ' ln-sidebar-open' : ''}`}>
       <a className="ln-brand" href="/">Lúmina<span>.</span></a>
       <nav aria-label="Área do estudante" id="ln-nav" ref={navigation}>
-        {pages.filter(([path]) => path !== 'administracao' || showAdministration).map(([path, label, glyph]) => <a key={path} href={`${prefix}/${path}`} aria-current={page === path ? 'page' : undefined}
-          onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) { event.preventDefault(); navigate(`${prefix}/${path}`) } }}>
-          <span className="ln-nav-icon" aria-hidden="true">{glyph}</span>{label}
-        </a>)}
+        {navigationGroups.map(([group, paths]) => <div className="ln-nav-group" key={group}>
+          <p>{group}</p>
+          <ul>{paths.map(path => {
+            const entry = pages.find(item => item[0] === path)
+            if (!entry || (path === 'administracao' && !showAdministration)) return null
+            return <li key={path}><a href={`${prefix}/${path}`} aria-current={page === path ? 'page' : undefined}
+              onClick={event => {
+                if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+                event.preventDefault()
+                navigate(`${prefix}/${path}`)
+                document.getElementById('area-estudo')?.focus({ preventScroll: true })
+              }}>
+              {entry[1]}
+            </a></li>
+          })}</ul>
+        </div>)}
       </nav>
       <button type="button" className="ln-sign-out" onClick={logout}>{demo ? 'Voltar ao início' : 'Encerrar sessão'}</button>
     </aside>
-    <div className="ln-stage">
-      <header className="ln-topbar">
-        <button type="button" className="ln-menu ln-icon-button" ref={menuButton} aria-expanded={menu} aria-controls="ln-nav" onClick={() => setMenu(value => !value)}>{menu ? 'Fechar menu' : 'Abrir menu'}</button>
-        <span className="ln-top-label">Meus estudos</span>
-        <div className="ln-controls">
-          <select aria-label="Modalidade de estudo" value={routine.mode} disabled={savingMode || (!demo && (page === 'perfil' || resource.state !== 'ready' || !resource.data))}
-            onChange={event => void updateMode(event.target.value as Mode)}>
-            {Object.entries(modeName).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <button className="ln-icon-button" type="button" aria-label="Modo escuro" aria-pressed={theme === 'dark'} onClick={() => {
-            const next = theme === 'light' ? 'dark' : 'light'; setTheme(next); saveLocal('theme', next)
-          }}>{theme === 'light' ? '◐' : '◑'}</button>
-        </div>
-      </header>
       <main id="area-estudo" className="ln-main" tabIndex={-1}>
-        {demo && <p className="ln-demo"><strong>Demonstração</strong><span>Conteúdo fictício e registros neste navegador.</span></p>}
+        {academicDemo && <AcademicNotice />}
+        {demo && <p className="ln-demo">Os registros da área sem conta ficam neste navegador.</p>}
         {signOutError && <Notice kind="error">Não foi possível encerrar a sessão. Tente novamente.</Notice>}
         {modeError && <Notice kind="error">Não foi possível salvar a modalidade. A seleção anterior foi mantida.</Notice>}
         <Status resource={resource} retry={refresh}>{student => !student || page === 'perfil' ?
           <ProfileForm key={`${user}:${student?.display_name ?? 'novo'}`} user={user} student={student} demo={demo} routine={routine} onSave={next => {
             if (demo) saveLocal(key, next)
             setRoutine(next); refresh(); navigate(`${prefix}/painel`)
-          }} /> : <LearningPage key={`${page}:${routine.mode}:${focus ?? ''}`} demo={demo} page={page} focus={focus} student={student} routine={routine}
+          }} /> : page === 'tutor' ? <ModuleContent key="tutor">
+          <TutorPanel state={tutor} floating={false} onSwitch={returnToTutorWindow} />
+        </ModuleContent> : <div className="motion-route" key={`${page}:${routine.mode}:${focus ?? ''}`}>
+          <ModuleContent>
+          <LearningPage demo={demo} page={page} focus={focus} student={student} routine={routine}
             open={(dest, target) => {
               const parameter = dest === 'biblioteca' || dest === 'cronograma' ? 'assunto' : 'questao'
               const query = target ? `?${new URLSearchParams({ [parameter]: target })}` : ''
               navigate(`${prefix}/${dest}${query}`)
-            }} />}</Status>
+            }} />
+          </ModuleContent>
+        </div>}</Status>
       </main>
-    </div>
+    {showTutorDock && <div className="ln-tutor-dock">
+      <button className="ln-tutor-launcher" type="button" ref={tutorButton} aria-label="Abrir Tutor Lúmina"
+        aria-haspopup="dialog" aria-expanded={tutorOpen} aria-controls={tutorOpen ? 'ln-tutor-dialog' : undefined} onClick={() => setTutorOpen(true)}>
+        <span className="ln-tutor-glyph" aria-hidden="true">···</span>
+      </button>
+      {tutorOpen && <ModuleContent>
+        <TutorPanel state={tutor} floating onClose={closeTutor} onSwitch={expandTutor} />
+      </ModuleContent>}
+    </div>}
   </div>
 }
 
@@ -191,7 +260,9 @@ function ProfileForm({ user, student, demo, routine, onSave }: {
     <h1>{student ? 'Meu perfil' : 'Organize seu primeiro ciclo de estudos'}</h1>
     <p>Escolha o que deseja estudar e a rotina que cabe na sua semana.</p>
     <form className="ln-form" onSubmit={submit}>
-      <label>Como devemos chamar você?<input name="name" defaultValue={student?.display_name ?? ''} autoComplete="name" required maxLength={80} /></label>
+      <label>{academicDemo ? 'Nome fictício' : 'Como devemos chamar você?'}
+        <input name="name" defaultValue={student?.display_name ?? ''} autoComplete={academicDemo ? 'off' : 'name'} required maxLength={80} />
+      </label>
       <fieldset className="ln-mode"><legend>Modalidade</legend>{Object.entries(modeName).map(([value, label]) =>
         <label className="ln-choice" key={value}><input name="mode" value={value} type="radio" defaultChecked={routine.mode === value} />{label}</label>)}</fieldset>
       <label>Objetivo de estudo<input name="goal" placeholder="Ex.: revisar matemática para a próxima prova" defaultValue={routine.goal} maxLength={100} /></label>

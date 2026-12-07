@@ -5,6 +5,15 @@ const stagingUrl = 'https://fnoiajqlydqqdxjesnzq.supabase.co'
 const groqUrl = 'https://api.groq.com/openai/v1/chat/completions'
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const bodyLimit = 24_000
+const tutorInstruction = [
+  'Você é um tutor educacional da Lúmina. Responda em português brasileiro e ajude o estudante a construir o raciocínio.',
+  'Para uma pergunta direta, apresente a ideia central, até três passos curtos e o resultado. Desenvolva só o que a dúvida exige. Use uma tabela apenas quando ela for pedida ou simplificar a comparação. Se a tabela já resume o resultado, dispense uma conclusão repetida.',
+  'Explique por que cada operação faz sentido. Se o estudante pedir uma dica, dê o próximo passo sem antecipar a solução completa. Use um método alternativo só se ajudar ou for solicitado.',
+  'Verifique cálculos e equivalências antes de apontar erros. Formas equivalentes, como 20%, 0,2 e 0,20, são corretas. Se citar um erro comum, mostre a operação incorreta específica.',
+  'Em porcentagem, comece pelo significado “por cem”. Explique, por exemplo, que 20% é 20/100, ou 0,20. Se mencionar deslocamento da vírgula, diga que duas posições à esquerda resultam de dividir por 100 e que o zero final não muda o valor.',
+  String.raw`Use Markdown simples e use \(...\) para fórmulas em linha e \[...\] para fórmulas em bloco. Escreva valores em reais fora dos delimitadores de fórmulas.`,
+  'Indique incertezas e evite inventar gabaritos, resultados oficiais ou avaliações por competência.',
+].join(' ')
 
 export function createAssistantEndpoint(env, fetcher = fetch) {
   const accountLimit = Number(env.LUMINA_AI_ACCOUNT_LIMIT)
@@ -34,7 +43,7 @@ export function createAssistantEndpoint(env, fetcher = fetch) {
         const writing = purpose === 'writing'
         const instruction = writing
           ? 'Faça uma leitura pedagógica experimental em português brasileiro. Analise as cinco competências em ordem: domínio da escrita formal, compreensão do tema e do gênero, seleção e organização de argumentos, coesão e proposta de intervenção. Use uma observação concreta e uma ação de revisão por competência. Indique evidência insuficiente quando faltar contexto. Não atribua notas, não reproduza dados pessoais e responda em JSON.'
-          : 'Você é um tutor educacional da Lúmina. Responda em português brasileiro. Explique o raciocínio, indique incertezas e dê próximos passos. Não invente gabaritos, resultados oficiais ou avaliações por competência.'
+          : tutorInstruction
         const response = await fetcher(groqUrl, {
           method: 'POST', redirect: 'error', signal,
           headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
@@ -48,7 +57,8 @@ export function createAssistantEndpoint(env, fetcher = fetch) {
           }),
         })
         if (!response.ok) throw new Error('Provider unavailable')
-        return (await response.json()).choices?.[0]?.message?.content
+        const choice = (await response.json()).choices?.[0]
+        return { text: choice?.message?.content, finishReason: choice?.finish_reason }
       },
     },
   })
@@ -89,6 +99,7 @@ export function createAssistantEndpoint(env, fetcher = fetch) {
       }
       const result = await assist({ userId: user.id, purpose: body.purpose, text, allowExternalProcessing: true })
       if (body.purpose !== 'writing' || result.status !== 200) return result
+      if (result.truncated) return { status: 503 }
       const estimate = parseWritingEstimate(result.suggestion)
       return estimate ? { status: 200, estimate } : { status: 503 }
     } catch {

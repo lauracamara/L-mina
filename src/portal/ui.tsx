@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
+import { Component, Suspense, useEffect, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 export type Load<T> = { state: 'loading' } | { state: 'error' } | { state: 'ready'; data: T }
 
@@ -21,8 +21,41 @@ export function Notice({ children, kind = 'info' }: { children: ReactNode; kind?
   return <p className={`ln-notice ln-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</p>
 }
 
+export function Loading({ message = 'Carregando…' }: { message?: string }) {
+  return <div className="ln-loading">
+    <Notice>{message}</Notice>
+    <div className="ln-skeleton" aria-hidden="true"><span /><span /></div>
+  </div>
+}
+
+export class ModuleContent extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (this.state.failed) return <div>
+      <Notice kind="error">Não foi possível abrir o módulo.</Notice>
+      <button className="ln-button ln-secondary" onClick={() => location.reload()}>Recarregar página</button>
+    </div>
+    return <Suspense fallback={<Loading message="Carregando módulo…" />}>{this.props.children}</Suspense>
+  }
+}
+
+export function ActivityBar({ value, max, label }: { value: number; max: number; label?: string }) {
+  const fill = Math.min(1, Math.max(0, value / max))
+  return <div className="ln-activity">
+    {label && <progress value={value} max={max} aria-label={label} />}
+    <div className="ln-activity-track" aria-hidden="true">
+      <span className="ln-activity-fill" style={{ '--activity-ratio': fill } as CSSProperties} />
+    </div>
+  </div>
+}
+
 export function Status<T>({ resource, retry, children }: { resource: Load<T>; retry: () => void; children: (data: T) => ReactNode }) {
-  if (resource.state === 'loading') return <Notice>Carregando…</Notice>
+  if (resource.state === 'loading') return <Loading />
   if (resource.state === 'error') return <div><Notice kind="error">Não foi possível carregar os dados.</Notice>
     <button className="ln-button ln-secondary" onClick={retry}>Tentar novamente</button></div>
   return children(resource.data)

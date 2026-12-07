@@ -1,16 +1,23 @@
-import { useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { demoAnswer, formatDate, localDate, modeName } from './model'
 import type { Choice, Profile, Question, Routine } from './model'
 import type { Page } from './Lumina'
-import { Editorial, Notices } from './editorial'
-import { WritingLab } from './writing'
-import { LearningPaths } from './paths'
 import { answerTimeline } from './learning'
 import { examNotices, learningMastery } from './catalog-support'
 import { StudyAssistant } from './assist'
 import * as service from './services'
-import { Empty, Heading, Notice, Status, useAction, useResource } from './ui'
+import { ActivityBar, Empty, Heading, Loading, Notice, Status, useAction, useResource } from './ui'
+
+const Editorial = lazy(async () => ({ default: (await import('./editorial')).Editorial }))
+const Notices = lazy(async () => ({ default: (await import('./editorial')).Notices }))
+const WritingLab = lazy(async () => ({ default: (await import('./writing')).WritingLab }))
+const LearningPaths = lazy(async () => ({ default: (await import('./paths')).LearningPaths }))
+
+const journey = [
+  ['Diagnosticar', 'diagnostico'], ['Planejar', 'cronograma'], ['Aprender', 'biblioteca'],
+  ['Praticar', 'questoes'], ['Compreender', 'erros'], ['Revisar', 'trilhas'], ['Evoluir', 'progresso'],
+] as const satisfies ReadonlyArray<readonly [string, Page]>
 
 type Props = { demo: boolean; page: Page; focus?: string; student: Profile; routine: Routine; open: (page: Page, target?: string) => void }
 type Scope = Props & { user: string }
@@ -24,11 +31,11 @@ export function LearningPage(props: Props) {
     case 'erros': return <Mistakes {...scope} />
     case 'simulados': return <Simulation {...scope} />
     case 'diagnostico': return <Diagnosis {...scope} />
-    case 'editais': return <Notices demo={props.demo} openTopic={id => props.open('biblioteca', id)} />
-    case 'trilhas': return <LearningPaths demo={scope.demo} user={scope.user} mode={scope.routine.mode}
-      openTopic={id => props.open('biblioteca', id)} scheduleTopic={id => props.open('cronograma', id)} />
-    case 'redacao': return <WritingLab demo={scope.demo} user={scope.user} mode={scope.routine.mode} />
-    case 'administracao': return <Editorial demo={props.demo} />
+    case 'editais': return <Suspense fallback={<Loading />}><Notices demo={props.demo} openTopic={id => props.open('biblioteca', id)} /></Suspense>
+    case 'trilhas': return <Suspense fallback={<Loading />}><LearningPaths demo={scope.demo} user={scope.user} mode={scope.routine.mode}
+      openTopic={id => props.open('biblioteca', id)} scheduleTopic={id => props.open('cronograma', id)} /></Suspense>
+    case 'redacao': return <Suspense fallback={<Loading />}><WritingLab demo={scope.demo} user={scope.user} mode={scope.routine.mode} /></Suspense>
+    case 'administracao': return <Suspense fallback={<Loading />}><Editorial demo={props.demo} /></Suspense>
     default: return <Dashboard {...scope} />
   }
 }
@@ -41,52 +48,66 @@ function Dashboard({ demo, page, user, routine, student, open }: Scope) {
   const isProgress = page === 'progresso'
   return <>
     {isProgress ? <Heading title="Meu progresso">{demo ? 'Acompanhe os registros da modalidade nesta demonstração.' : 'Acompanhe as últimas 200 tentativas e sessões registradas na sua conta, em todas as modalidades.'}</Heading> :
-      <section className="ln-hero"><div><p className="ln-kicker">{modeName[routine.mode]}</p>
+      <section className="ln-dashboard-heading"><div>
+        <p className="ln-dashboard-eyebrow">{modeName[routine.mode]} · Meus estudos</p>
         <h1>Olá, {student.display_name.split(' ')[0]}.</h1>
-        <p>{routine.goal || 'Escolha o próximo passo do seu estudo.'}</p>
-        <button className="ln-button" onClick={() => open('biblioteca')}>Abrir biblioteca <span aria-hidden="true">→</span></button>
-      </div><div className="ln-hero-routine"><span>Minha rotina</span><strong>{routine.minutes} min</strong><span>{routine.days} dias por semana</span>
+        {routine.goal && <p>{routine.goal}</p>}
+      </div><div className="ln-dashboard-routine"><span>{routine.minutes} min por dia · {routine.days} dias por semana</span>
         <button className="ln-link-button" onClick={() => open('perfil')}>Editar rotina</button></div></section>}
     <Status resource={result.resource} retry={result.refresh}>{({ attempts, sessions, evidence, habit }) => {
       const correct = attempts.filter(item => item.is_correct).length
       const done = sessions.filter(item => item.ended_at)
       const elapsed = done.reduce((total, item) => total + Math.max(0, Date.parse(item.ended_at ?? '') - Date.parse(item.started_at)), 0)
       const minutes = Math.floor(elapsed / 60000)
+      const indicators = <dl className="ln-metrics">
+        <div><dt>Respostas registradas{demo ? '' : ' na conta'}</dt><dd>{attempts.length}</dd></div>
+        <div><dt>Acertos</dt><dd>{attempts.length ? `${Math.round(correct / attempts.length * 100)}%` : '—'}</dd></div>
+        <div><dt>Tempo estudado</dt><dd>{elapsed > 0 && minutes === 0 ? '< 1 min' : `${minutes} min`}</dd></div>
+      </dl>
       return <>
-        <section aria-label="Indicadores de estudo" className="ln-metrics">
-          <article className="ln-card"><span>Respostas registradas{demo ? '' : ' na conta'}</span><strong>{attempts.length}</strong></article>
-          <article className="ln-card"><span>Acertos</span><strong>{attempts.length ? `${Math.round(correct / attempts.length * 100)}%` : '—'}</strong></article>
-          <article className="ln-card"><span>Tempo estudado</span><strong>{elapsed > 0 && minutes === 0 ? '< 1 min' : `${minutes} min`}</strong></article>
-        </section>
-        <section className="ln-grid ln-section" aria-label="Orientação de estudo e constância">
-          <article className="ln-card ln-recommendation">
-            <h2>Próximo estudo sugerido</h2>
+        {!isProgress && <section className="ln-grid ln-dashboard-focus" aria-label="Orientação de estudo e constância">
+          <article className="ln-card ln-recommendation ln-focus-surface">
+            <p className="ln-dashboard-eyebrow">Próxima atividade</p>
             {evidence.recommendation ? <>
-              <span className="ln-tag">{evidence.recommendation.kind === 'review' ? 'Retomar uma questão' : 'Explorar uma questão nova'}</span>
+              <h2>{evidence.recommendation.kind === 'review' ? 'Retome sua última dificuldade' : 'Resolva uma questão de prática'}</h2>
               <p>{evidence.recommendation.question.prompt}</p>
-              <p>{evidence.recommendation.kind === 'review'
-                ? `A última resposta foi incorreta. Erros registrados nesta questão: ${evidence.recommendation.misses}.`
-                : 'Ainda não há tentativa desta questão no histórico consultado.'}</p>
-              <button className="ln-button ln-secondary" onClick={() => open('questoes', evidence.recommendation?.question.id)}>Abrir questão</button>
+              <button className="ln-button" onClick={() => open('questoes', evidence.recommendation?.question.id)}>Abrir questão <span className="motion-arrow" aria-hidden="true">→</span></button>
             </> : evidence.catalogExhausted ? <>
-              <p>Você já respondeu às questões disponíveis nesta modalidade. Retome os materiais da trilha para consolidar o estudo.</p>
-              <button className="ln-button ln-secondary" onClick={() => open('trilhas')}>Abrir minhas trilhas</button>
+              <h2>Consolide o que estudou</h2>
+              <p>Você já respondeu às questões disponíveis nesta modalidade.</p>
+              <button className="ln-button" onClick={() => open('trilhas')}>Abrir minhas trilhas</button>
             </> : <>
-              <p>As recomendações aparecem quando há questões publicadas nesta modalidade.</p>
-              <button className="ln-button ln-secondary" onClick={() => open('biblioteca')}>Consultar biblioteca</button>
+              <h2>Comece pela biblioteca</h2>
+              <p>As recomendações de prática aparecem quando há questões publicadas nesta modalidade.</p>
+              <button className="ln-button" onClick={() => open('biblioteca')}>Consultar biblioteca</button>
             </>}
           </article>
           <article className="ln-card ln-habit">
-            <h2>Constância</h2>
-            <div className="ln-row"><strong>{habit.streak} dia{habit.streak !== 1 ? 's' : ''} em sequência</strong><span>{habit.weekDays} / {routine.days} dias na semana</span></div>
-            <progress max={routine.days} value={Math.min(habit.weekDays, routine.days)} aria-label="Dias ativos em relação à meta semanal" />
-            <p>{habit.weekDays >= routine.days
-              ? 'Você alcançou sua meta desta semana.'
-              : `Faltam ${routine.days - habit.weekDays} ${routine.days - habit.weekDays === 1 ? 'dia de estudo' : 'dias de estudo'} para a meta desta semana.`}</p>
-            <ul className="ln-list ln-milestones">{habit.milestones.map(milestone => <li key={milestone.title}>
-              <span className="ln-tag">{milestone.earned ? 'Conquistado' : 'Pendente'}</span> {milestone.title}
-            </li>)}</ul>
+            <h2>Meta da semana</h2>
+            <div className="ln-row"><strong>{habit.weekDays} de {routine.days} dias</strong><span>{habit.streak} dia{habit.streak !== 1 ? 's' : ''} em sequência</span></div>
+            <ActivityBar value={Math.min(habit.weekDays, routine.days)} max={routine.days} label="Dias ativos em relação à meta semanal" />
+            {habit.weekDays >= routine.days
+              ? <Notice kind="success">Você alcançou sua meta desta semana.</Notice>
+              : <p>Faltam {routine.days - habit.weekDays} {routine.days - habit.weekDays === 1 ? 'dia de estudo' : 'dias de estudo'} para a meta desta semana.</p>}
+            <details><summary>Marcos de estudo</summary>
+              <ul className="ln-list ln-milestones">{habit.milestones.map(milestone => <li key={milestone.title}>
+                <strong>{milestone.title}</strong><span>{milestone.earned ? 'Conquistado' : 'Pendente'}</span>
+              </li>)}</ul>
+            </details>
           </article>
+        </section>}
+        {!isProgress && <details className="ln-dashboard-disclosure ln-journey">
+          <summary>Sua jornada de estudo</summary>
+          <ol>{journey.map(([label, destination]) =>
+            <li key={label}><button className="ln-link-button" onClick={() => open(destination)}>{label}</button></li>)}</ol>
+        </details>}
+        <section className="ln-section" aria-labelledby="study-indicators">
+          <div className="ln-row"><h2 id="study-indicators">{isProgress ? 'Indicadores de estudo' : 'Seu progresso'}</h2>
+            {!isProgress && <button className="ln-link-button" onClick={() => open('progresso')}>Ver progresso completo</button>}
+          </div>
+          {isProgress ? indicators : <details className="ln-dashboard-disclosure">
+            <summary>Ver indicadores de estudo</summary>{indicators}
+          </details>}
         </section>
         {reviews.resource.state === 'ready' && (() => {
           const titles = new Map(evidence.topics.map(([id, details]) => [id, details.name]))
@@ -114,13 +135,6 @@ function Dashboard({ demo, page, user, routine, student, open }: Scope) {
           </li>)}</ul> : <Empty title="Sem respostas registradas">Resolva uma questão de prática para começar a acompanhar seu progresso.</Empty>}</>}
       </>
     }}</Status>
-    {!isProgress && !demo && <StudyAssistant purpose="tutor" />}
-    {!isProgress && <section className="ln-section"><h2>Próximos passos</h2><div className="ln-grid">
-      <article className="ln-card"><h3>Pratique o que estudou</h3><p>Resolva questões e consulte a explicação após responder.</p>
-        <button className="ln-button ln-secondary" onClick={() => open('questoes')}>Ir para questões</button></article>
-      <article className="ln-card"><h3>Organize a semana</h3><p>Reserve tempo para cada disciplina e registre suas sessões.</p>
-        <button className="ln-button ln-secondary" onClick={() => open('cronograma')}>Abrir cronograma</button></article>
-    </div></section>}
   </>
 }
 
@@ -131,7 +145,7 @@ function PracticeTimeline({ attempts }: { attempts: Parameters<typeof answerTime
     <ul className="ln-list">{days.map(day => <li key={day.date}>
       <time dateTime={day.date}>{new Date(`${day.date}T12:00:00`).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })}</time>
       <span>{day.correct} de {day.total} com acerto</span>
-      <meter aria-hidden="true" min={0} max={max} value={day.total} />
+      <ActivityBar value={day.total} max={max} />
     </li>)}</ul>
   </section>
 }
@@ -171,9 +185,8 @@ function Library({ demo, routine, focus }: Scope) {
             {availableTopics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label>
           <label>Nível<select value={level} onChange={event => setLevel(event.target.value)}><option value="">Todos</option>
             {Object.entries(levels).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></div>
-        {list.length ? <div className="ln-grid">{list.map(item => <article className="ln-card ln-lesson" key={item.id}>
-          <span className="ln-tag">{subjects.find(subject => subject.id === subjectOf(item.topic_id))?.name ?? 'Material de estudo'}</span>
-          <h2>{item.title}</h2><p>{levels[item.learning_level]}</p>
+        {list.length ? <div className="ln-library-list">{list.map(item => <article className="ln-lesson" key={item.id}>
+          <div><h2>{item.title}</h2><p>{subjects.find(subject => subject.id === subjectOf(item.topic_id))?.name ?? 'Material de estudo'} · {levels[item.learning_level]}</p></div>
           <button className="ln-button ln-secondary" onClick={() => setSelected(item.id)}>Abrir material</button>
         </article>)}</div> : <>
           <Empty title="Nenhum material encontrado">Ajuste os filtros ou volte mais tarde para consultar novos conteúdos.</Empty>
@@ -438,7 +451,19 @@ function Simulation({ demo, routine, user }: Scope) {
   </>
 }
 
-function Diagnosis({ demo, user, routine }: Scope) {
+function DiagnosticNextSteps({ message, open }: { message: string; open: Props['open'] }) {
+  return <section className="ln-card ln-section">
+    <Notice kind="success">{message}</Notice>
+    <h2>Próximos passos</h2>
+    <p>Abra sua trilha para escolher um assunto e reserve um horário no cronograma para estudar.</p>
+    <div className="ln-actions">
+      <button className="ln-button ln-secondary" onClick={() => open('trilhas')}>Abrir trilhas</button>
+      <button className="ln-button ln-secondary" onClick={() => open('cronograma')}>Abrir cronograma</button>
+    </div>
+  </section>
+}
+
+function Diagnosis({ demo, user, routine, open }: Scope) {
   const load = useCallback(() => demo ? Promise.resolve({ id: 'demo-diagnostico', completedAt: null, questions: [{ id: 'demo-reservada', position: 1,
     prompt: 'Em um plano semanal, qual informação ajuda a decidir quais assuntos merecem revisão?', chosen: null,
     options: [{ id: 'option-a', body: 'As dificuldades encontradas nos exercícios.', position: 1 },
@@ -450,9 +475,10 @@ function Diagnosis({ demo, user, routine }: Scope) {
   const action = useAction(result.refresh)
   return <><Heading title="Diagnóstico inicial">Responda a avaliação atribuída para registrar seu ponto de partida.</Heading>
     {action.error && <Notice kind="error">Não foi possível registrar esta etapa. Atualize e tente novamente.</Notice>}
-    {done ? <Notice kind="success">{demo ? 'Demonstração concluída.' : 'Diagnóstico concluído. As respostas foram registradas.'}</Notice> :
+    {done ? <DiagnosticNextSteps open={open} message={demo ? 'Demonstração concluída.' : 'Diagnóstico concluído. As respostas foram registradas.'} /> :
       <Status resource={result.resource} retry={result.refresh}>{active => {
-        if (active?.completedAt) return <Notice kind="success">Diagnóstico concluído em {formatDate(active.completedAt)}. As respostas foram registradas.</Notice>
+        if (active?.completedAt) return <DiagnosticNextSteps open={open}
+          message={`Diagnóstico concluído em ${formatDate(active.completedAt)}. As respostas foram registradas.`} />
         if (!active || !active.questions.length) return <Empty title="Nenhum diagnóstico disponível">Uma avaliação aparecerá aqui quando for atribuída à sua conta.</Empty>
         const current = active.questions.find(item => !(item.chosen || demoResponse))
         return <article className="ln-card ln-question">{current ?
