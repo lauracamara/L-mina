@@ -25,10 +25,10 @@ const pages = [
 ] as const
 export type Page = typeof pages[number][0]
 const navigationGroups = [
-  ['Estudar', ['painel', 'diagnostico', 'cronograma', 'trilhas', 'biblioteca', 'questoes', 'simulados', 'redacao']],
-  ['Acompanhar', ['erros', 'progresso']],
-  ['Conta e recursos', ['editais', 'perfil', 'administracao']],
-] as const satisfies ReadonlyArray<readonly [string, readonly Page[]]>
+  ['estudar', 'Estudar', ['painel', 'diagnostico', 'cronograma', 'trilhas', 'biblioteca', 'questoes', 'simulados', 'redacao']],
+  ['acompanhar', 'Acompanhar', ['erros', 'progresso']],
+  ['conta', 'Conta e recursos', ['editais', 'perfil', 'administracao']],
+] as const satisfies ReadonlyArray<readonly [string, string, readonly Page[]]>
 type Theme = 'light' | 'dark'
 const authPages = new Set(['entrar', 'cadastro', 'recuperar', 'nova-senha'])
 const tutorPages = new Set<Page>(['painel', 'biblioteca', 'questoes', 'cronograma', 'progresso', 'erros', 'trilhas', 'redacao', 'editais'])
@@ -176,9 +176,9 @@ function Workspace({ demo, user, page, focus, go, savedRoutine, theme, onThemeCh
     <aside id="ln-sidebar" className={`ln-sidebar${menu ? ' ln-sidebar-open' : ''}`}>
       <a className="ln-brand" href="/">Lúmina<span>.</span></a>
       <nav aria-label="Área do estudante" id="ln-nav" ref={navigation}>
-        {navigationGroups.map(([group, paths]) => <div className="ln-nav-group" key={group}>
-          <p>{group}</p>
-          <ul>{paths.map(path => {
+        {navigationGroups.map(([id, title, paths]) => <div className="ln-nav-group" key={id}>
+          <h2 id={`ln-nav-${id}`} className="ln-nav-title">{title}</h2>
+          <ul aria-labelledby={`ln-nav-${id}`}>{paths.map(path => {
             const entry = pages.find(item => item[0] === path)
             if (!entry || (path === 'administracao' && !showAdministration)) return null
             return <li key={path}><a href={`${prefix}/${path}`} aria-current={page === path ? 'page' : undefined}
