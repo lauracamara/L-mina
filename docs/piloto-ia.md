@@ -19,6 +19,24 @@ O Preview experimental foi removido. A URL técnica passou a retornar HTTP 404, 
 
 Na revisão local, a saída passou a ser renderizada como Markdown com tabelas e fórmulas acessíveis. HTML fornecido pelo modelo, links, imagens e comandos LaTeX que exigem confiança ficam bloqueados. O Tutor orienta o raciocínio com explicações proporcionais e verifica equivalências antes de apontar um erro. A investigação encontrou um limite de 800 tokens no pedido ao provedor e a ausência de registro de `finish_reason` no primeiro ensaio. A comparação do código do servidor com a tela confirmou que ambos exibiam o texto recebido sem recorte deliberado. A revisão sinaliza respostas parciais quando o provedor informa `finish_reason=length`. Um segundo ensaio real exige autorização.
 
+## Resultado do segundo ensaio
+
+Em 07/12/2026, a proprietária confirmou saldo no plano Free e executou o exercício fictício de desconto uma única vez no Preview protegido do commit `6c1e674`, com cota 2 por conta e 2 global apenas no deploy. Ela confirmou a renderização da tabela e das fórmulas no tema escuro. Antes do envio, o domínio público retornou HTTP 503 para o Tutor.
+
+Após a autorização da proprietária, a Vercel removeu apenas o Preview experimental. A verificação posterior confirmou HTTP 404 no Preview, HTTP 200 na demonstração pública e HTTP 503 no endpoint público do Tutor.
+
+O texto do ensaio apresenta 20% = 20/100 = 0,20 = 0,2 e calcula corretamente o desconto de R$ 30,00 e o preço final de R$ 120,00, em três etapas. A transcrição inclui a tabela final com preço original, desconto e preço final, seguida de uma frase de conclusão completa. A conferência usa a transcrição e o relato visual da proprietária. O formato da transcrição duplica trechos das fórmulas renderizadas.
+
+A expressão “ao retirar a vírgula” é imprecisa. A operação é dividir 20 por 100 para obter 0,20. A equivalência entre 0,20 e 0,2 decorre de o zero final não alterar o valor. A resposta também repetiu valores entre as etapas, a tabela e a conclusão. A revisão local ajusta essas instruções, compacta a apresentação e identifica as respostas como Tutor Lúmina.
+
+O Tutor flutuante e a página de conversa compartilham o rascunho e as mensagens em memória durante a sessão da área de estudos. Cada envio pede aceite e encaminha apenas a mensagem atual. A demonstração sem conta apresenta o estado desativado. Diagnósticos e simulados ficam fora da navegação contextual do Tutor.
+
+## Tutor na apresentação acadêmica
+
+- Priorize a demonstração pública com o Tutor desativado e, se houver uma aprovação específica para uso ao vivo, use um Preview protegido separado, apenas com o Lumina Staging, a conta fictícia autorizada e a chave dedicada do provedor no servidor.
+- Confira o saldo da organização Groq e a cota persistente do dia UTC antes do envio. Ajuste os limites por conta e global para deixar apenas uma reserva disponível. Uma falha depois da reserva consome a cota e requer nova decisão antes de qualquer tentativa.
+- Envie somente o exemplo fictício após o aceite no formulário. Prefira explicar o fluxo com o registro autorizado do segundo ensaio se o Preview ou a franquia estiver indisponível. Remova o deployment experimental ao término, mediante autorização, e confira o domínio público.
+
 ## Casos para testar em português brasileiro
 
 | Cenário | Entrada fictícia | Evidência de aprovação |

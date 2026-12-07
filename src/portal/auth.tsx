@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import { AcademicNotice, academicDemo } from './academic'
-import { Notice } from './ui'
+import { Loading, Notice } from './ui'
 
 export type AuthPage = 'entrar' | 'cadastro' | 'recuperar' | 'nova-senha'
 
@@ -28,8 +28,8 @@ export function useSession() {
   return { session, pending }
 }
 
-export function AuthScreen({ page, session, pending, go }: {
-  page: AuthPage; session: Session | null; pending: boolean; go: (path: string, replace?: boolean) => void
+export function AuthScreen({ page, session, pending, go, theme }: {
+  page: AuthPage; session: Session | null; pending: boolean; go: (path: string, replace?: boolean) => void; theme: 'light' | 'dark'
 }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -84,11 +84,10 @@ export function AuthScreen({ page, session, pending, go }: {
     } finally { setBusy(false) }
   }
 
-  return <main className="ln-auth">
-    <div className="ln-auth-intro">
+  return <main className="ln-auth" data-theme={theme}>
+    <div className="ln-auth-intro ln-focus-surface">
       <a className="ln-brand" href="/">Lúmina<span>.</span></a>
       <p className="ln-auth-caption">Da base à aprovação, um passo de cada vez.</p>
-      <div className="ln-auth-decoration" aria-hidden="true" />
     </div>
     <section className="ln-auth-panel" aria-labelledby="auth-title">
       <h1 id="auth-title">{signupClosed ? 'Cadastro indisponível' : titles[page]}</h1>
@@ -96,7 +95,7 @@ export function AuthScreen({ page, session, pending, go }: {
       {signupClosed ? <>
         <p>O acesso com login usa contas de teste fornecidas pela equipe.</p>
         <a className="ln-button ln-secondary" href="/demo">Explorar sem conta</a>
-      </> : pending ? <Notice>Verificando sua sessão…</Notice> : !supabase ? <>
+      </> : pending ? <Loading message="Verificando sua sessão…" /> : !supabase ? <>
         <Notice>O acesso com conta depende da ativação do ambiente Staging.</Notice>
         <a className="ln-button" href="/demo">Explorar demonstração</a>
       </> : page === 'nova-senha' && !session ? <Notice kind="error">Abra o link de recuperação recebido por e-mail ou solicite um novo.</Notice> :

@@ -261,6 +261,15 @@ Estados interativos deverão ser perceptíveis por borda, foco, alteração de s
 
 Qualquer alteração futura na paleta, tipografia ou padrão de componentes deverá ser registrada e aplicada de maneira consistente em toda a plataforma.
 
+## Implementação na demonstração acadêmica
+
+- A [folha de estilos compartilhada](../src/index.css) reúne os estados de superfície, texto, ação e foco. A direção aprovada combina azul profundo no destaque principal, superfícies quentes para leitura, verde sálvia no apoio e dourado discreto no foco e na marca.
+- O painel prioriza a próxima atividade, agrupa os módulos na navegação lateral e deixa a jornada pedagógica e os indicadores disponíveis por expansão. A jornada serve para navegação e não representa uma avaliação de domínio.
+- Inter e Manrope são servidas pelo próprio aplicativo em WOFF2, com suas licenças SIL Open Font License em [public/fonts](../public/fonts).
+- A página inicial, as telas de autenticação e o portal usam os temas claro e escuro. O portal permite trocar o tema e guarda a preferência no navegador.
+- [Os estilos do portal](../src/portal/portal.css) definem a composição para celular e telas maiores. A navegação móvel mantém a ordem de tabulação e devolve o foco ao botão de menu quando fechada por Escape.
+- [A folha de movimento](../src/motion.css) usa 180 ms em controles, 260 ms na entrada de interfaces e 440 ms nas revelações e confirmações. O movimento usa deslocamentos curtos, respeita a preferência por movimento reduzido e mantém o conteúdo disponível durante as transições. Os esqueletos acompanham estados reais de carregamento e recebem um único realce.
+
 # 11. Pontos pendentes
 
 Os seguintes itens ainda não estão definidos:

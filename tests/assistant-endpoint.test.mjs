@@ -101,6 +101,9 @@ test('o tutor orienta respostas proporcionais e sinaliza o limite informado pelo
   assert.equal(messages.length, 2)
   assert.match(messages[0].content, /até três passos curtos/)
   assert.match(messages[0].content, /20%, 0,2 e 0,20, são corretas/)
+  assert.match(messages[0].content, /20% é 20\/100, ou 0,20/)
+  assert.match(messages[0].content, /duas posições à esquerda resultam de dividir por 100/)
+  assert.match(messages[0].content, /dispense uma conclusão repetida/)
   assert.match(messages[0].content, /sem antecipar a solução completa/)
 })
 

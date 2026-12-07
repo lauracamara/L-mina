@@ -150,6 +150,8 @@ Em Preview, configure `VITE_STAGING_URL=https://fnoiajqlydqqdxjesnzq.supabase.co
 
 A versão acadêmica vem ativada por padrão. O aviso orienta o uso de dados fictícios, e o cadastro público precisa permanecer fechado também no Supabase Auth do Staging. O lançamento futuro pode desativar o modo acadêmico com `VITE_ACADEMIC_DEMO=false` e reabrir o cadastro no Auth mediante aprovação.
 
+A [demonstração pública](https://lumina-zeta-blush.vercel.app/demo) abre sem conta e usa um catálogo fictício próprio. A equipe pode apresentar a parte conectada ao Staging com as contas de teste já existentes. O lote introdutório v3 foi publicado no Staging com 11 aulas, 11 questões de prática e 4 temas. Consulte o [roteiro de apresentação e a matriz](docs/implementacao.md#primeira-apresentação-conectada).
+
 Com a integração GitHub autorizada, publique a partir de uma branch de Preview, mantendo `main` fora desse envio. Confira no painel o ambiente **Preview** e o SHA aprovado. Valide `/demo`, a abertura direta de `/app/diagnostico`, login e isolamento com as contas fictícias. Mantenha `LUMINA_AI_ENABLED=false` e `VITE_STAGING_AI_READY=false` no primeiro deploy. O piloto de uma chamada tem uma sequência própria. [Deploys a partir do GitHub](https://vercel.com/docs/git/vercel-for-github) · [Roteiro do piloto](docs/piloto-ia.md)
 
 ## Licença
