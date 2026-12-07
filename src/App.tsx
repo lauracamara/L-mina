@@ -1,3 +1,5 @@
+import { AcademicNotice, academicDemo } from './portal/academic'
+
 type FeatureIconName =
   | 'diagnosis'
   | 'path'
@@ -346,6 +348,7 @@ function App() {
                 fortalecer o que falta e chegar mais preparado à sua prova.
               </p>
 
+              {academicDemo && <AcademicNotice />}
               <div className="hero-actions">
                 <a className="button button-primary" href="#funcionalidades">
                   Descubra a proposta

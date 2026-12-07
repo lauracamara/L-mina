@@ -64,7 +64,9 @@ body:has(.ln-shell,.ln-auth,.ln-transition) { min-width: 0; }
 .ln-main { width: min(1120px, 100%); margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
 .ln-main:focus { outline: none; }
 .ln-main > :first-child { margin-top: 0; }
-.ln-shell .ln-demo { display: flex; flex-wrap: wrap; gap: .35rem .65rem; align-items: center; margin: 0 0 1.2rem; padding: .65rem .9rem; border-radius: .6rem; background: var(--ln-soft); font-size: .85rem; }
+.ln-academic-notice { padding: .55rem .75rem; border-radius: .6rem; background: var(--ln-soft, #e8ede9); font-size: .85rem; }
+.ln-academic-notice, .ln-shell .ln-academic-notice, .ln-auth .ln-academic-notice { color: var(--ln-text, #243b53); }
+.ln-shell .ln-demo { margin: .45rem 0 1.2rem; font-size: .85rem; }
 .ln-page-heading { margin: 0 0 1.7rem; }
 .ln-section { margin-top: 1.8rem; }
 .ln-spaced { margin-top: 1rem; }

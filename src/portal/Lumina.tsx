@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import App from '../App'
 import { supabase } from '../lib/supabase'
+import { AcademicNotice, academicDemo } from './academic'
 import { AuthScreen, useSession } from './auth'
 import type { AuthPage } from './auth'
 import { defaultRoutine, modeName, readLocal, saveLocal, validRoutine } from './model'
@@ -142,7 +143,8 @@ function Workspace({ demo, user, page, focus, go, savedRoutine }: {
         </div>
       </header>
       <main id="area-estudo" className="ln-main" tabIndex={-1}>
-        {demo && <p className="ln-demo"><strong>Demonstração</strong><span>Conteúdo fictício e registros neste navegador.</span></p>}
+        {academicDemo && <AcademicNotice />}
+        {demo && <p className="ln-demo">Os registros da área sem conta ficam neste navegador.</p>}
         {signOutError && <Notice kind="error">Não foi possível encerrar a sessão. Tente novamente.</Notice>}
         {modeError && <Notice kind="error">Não foi possível salvar a modalidade. A seleção anterior foi mantida.</Notice>}
         <Status resource={resource} retry={refresh}>{student => !student || page === 'perfil' ?
@@ -191,7 +193,9 @@ function ProfileForm({ user, student, demo, routine, onSave }: {
     <h1>{student ? 'Meu perfil' : 'Organize seu primeiro ciclo de estudos'}</h1>
     <p>Escolha o que deseja estudar e a rotina que cabe na sua semana.</p>
     <form className="ln-form" onSubmit={submit}>
-      <label>Como devemos chamar você?<input name="name" defaultValue={student?.display_name ?? ''} autoComplete="name" required maxLength={80} /></label>
+      <label>{academicDemo ? 'Nome fictício' : 'Como devemos chamar você?'}
+        <input name="name" defaultValue={student?.display_name ?? ''} autoComplete={academicDemo ? 'off' : 'name'} required maxLength={80} />
+      </label>
       <fieldset className="ln-mode"><legend>Modalidade</legend>{Object.entries(modeName).map(([value, label]) =>
         <label className="ln-choice" key={value}><input name="mode" value={value} type="radio" defaultChecked={routine.mode === value} />{label}</label>)}</fieldset>
       <label>Objetivo de estudo<input name="goal" placeholder="Ex.: revisar matemática para a próxima prova" defaultValue={routine.goal} maxLength={100} /></label>

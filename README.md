@@ -148,6 +148,8 @@ Use o preset Vite no ambiente **Preview** da Vercel. O comando `npm run build` g
 
 Em Preview, configure `VITE_STAGING_URL=https://fnoiajqlydqqdxjesnzq.supabase.co`, `VITE_STAGING_PUBLISHABLE_KEY` com a chave pública desse projeto e `VITE_STAGING_READY=true`. Cadastre as URLs completas `/app` e `/nova-senha` do domínio de Preview aprovado na lista de redirecionamento do Auth do Staging, mediante autorização. Para testar a entrega de e-mail, use uma caixa de teste com recebimento e abra o link no mesmo navegador que iniciou a solicitação. Preserve contas e senhas de teste fora da configuração publicada.
 
+A versão acadêmica vem ativada por padrão. O aviso orienta o uso de dados fictícios, e o cadastro público precisa permanecer fechado também no Supabase Auth do Staging. O lançamento futuro pode desativar o modo acadêmico com `VITE_ACADEMIC_DEMO=false` e reabrir o cadastro no Auth mediante aprovação.
+
 Com a integração GitHub autorizada, publique a partir de uma branch de Preview, mantendo `main` fora desse envio. Confira no painel o ambiente **Preview** e o SHA aprovado. Valide `/demo`, a abertura direta de `/app/diagnostico`, login e isolamento com as contas fictícias. Mantenha `LUMINA_AI_ENABLED=false` e `VITE_STAGING_AI_READY=false` no primeiro deploy. O piloto de uma chamada tem uma sequência própria. [Deploys a partir do GitHub](https://vercel.com/docs/git/vercel-for-github) · [Roteiro do piloto](docs/piloto-ia.md)
 
 ## Licença
