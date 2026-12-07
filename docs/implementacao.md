@@ -10,6 +10,8 @@ O percurso visual conectado posterior incluiu os dois papéis e uma versão fict
 
 O ensaio manual da versão hospedada `8253d55` confirmou login da conta fictícia, leitura do perfil, releitura do diagnóstico concluído e acesso aos sete módulos conectados (biblioteca, questões, trilhas, cronograma, progresso, simulados e redação). Na [demonstração acadêmica pública](https://lumina-zeta-blush.vercel.app/demo), o acesso sem sessão da Vercel, o cadastro fechado, a navegação a 320 px e a correção com persistência local da prática também foram verificados. O Supabase de destino é o Lumina Staging, com `disable_signup=true`. A função do tutor respondeu HTTP 503 com a IA desativada.
 
+Em 07/12/2026, a Vercel publicou o commit `5fe4e08730e6cddbe1c9c07cf1d125cc8a7da94d` no domínio oficial. A revisão recupera a composição original da página inicial e preserva o portal refinado de `3c4a8c9`. A conferência no navegador sem sessão verificou a landing restaurada, a entrada em `/demo`, a abertura do Tutor em estado desativado e a página de cadastro indisponível. A publicação usa exclusivamente o Lumina Staging, cujo Auth confirmou `disable_signup=true`.
+
 | PRD | Entrega e evidência disponível | Validação ou decisão pendente |
 | --- | --- | --- |
 | RF01 Cadastro e autenticação | Login e perfil verificados no site hospedado. PKCE, rotas protegidas e recuperação implementados. Cadastro público fechado no site acadêmico e no Auth do Staging | Verificar a entrega do link de recuperação com uma caixa de teste que receba mensagens |
